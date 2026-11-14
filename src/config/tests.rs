@@ -18,12 +18,12 @@ fn expand_resolves_tilde_and_relative_against_cwd() {
 
 #[test]
 fn quoted_false_is_false_and_garbage_keeps_default_with_warning() {
-    let (b, w) = to_bool(Some(&Value::String("FALSE".into())), true, "sharing");
+    let (b, w) = to_bool(Some(&Value::String("FALSE".into())), true, "flag");
     assert!(!b);
     assert!(w.is_none());
-    let (b, w) = to_bool(Some(&Value::String("nope".into())), false, "sharing");
+    let (b, w) = to_bool(Some(&Value::String("nope".into())), false, "flag");
     assert!(!b);
-    assert_eq!(w.as_deref(), Some("sharing: 'nope' is not a boolean; using False"));
+    assert_eq!(w.as_deref(), Some("flag: 'nope' is not a boolean; using False"));
 }
 
 #[test]
@@ -33,7 +33,6 @@ fn four_account_fixture_parses_with_hidden_and_tints() {
     let keys: Vec<&str> = cfg.accounts.iter().map(|a| a.key.as_str()).collect();
     assert_eq!(keys, ["work", "personal", "shared", "low"]);
     assert!(cfg.accounts.iter().any(|a| a.key == "shared" && a.hidden));
-    assert!(cfg.sharing && cfg.remote);
     assert_eq!(cfg.canonical().map(|a| a.key.as_str()), Some("work"));
     assert_eq!(cfg.maintenance_actions.len(), 1);
     assert!(cfg.maintenance_actions.first().is_some_and(|a| a.confirm_twice));
@@ -155,13 +154,6 @@ fn a_deeper_level_or_a_non_string_in_a_chain_is_skipped_with_a_warning() {
             "launchHooks: a hook chain holds only path strings, one level deep; {} skipped",
         ]
     );
-}
-
-#[test]
-fn sharing_with_one_account_is_turned_off() {
-    let cfg = parse_config(r#"{"sharing":true}"#, "x", &ctx());
-    assert!(!cfg.sharing);
-    assert_eq!(cfg.warnings, ["sharing needs at least two accounts; off"]);
 }
 
 #[test]

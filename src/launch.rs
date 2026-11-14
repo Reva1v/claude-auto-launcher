@@ -22,7 +22,6 @@ pub use options::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RowName {
     Account,
-    Remote,
     Action,
     Model,
     Effort,
@@ -35,7 +34,6 @@ impl RowName {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Account => "Account",
-            Self::Remote => "Remote",
             Self::Action => "Action",
             Self::Model => "Model",
             Self::Effort => "Effort",
@@ -48,7 +46,6 @@ impl RowName {
     pub fn parse(s: &str) -> Option<Self> {
         [
             Self::Account,
-            Self::Remote,
             Self::Action,
             Self::Model,
             Self::Effort,
@@ -62,13 +59,7 @@ impl RowName {
 }
 
 /// The habit rows remembered per account (Prefs.ps1 `$ProfileFields`).
-pub const PROFILE_FIELDS: [RowName; 5] = [
-    RowName::Model,
-    RowName::Effort,
-    RowName::Advisor,
-    RowName::Permission,
-    RowName::Remote,
-];
+pub const PROFILE_FIELDS: [RowName; 4] = [RowName::Model, RowName::Effort, RowName::Advisor, RowName::Permission];
 
 /// One option row: internal keys, their screen labels, and the literal `--model` argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,9 +145,9 @@ pub struct Roster {
 }
 
 impl Roster {
-    /// Visible keys fill the account row; the Remote row exists only when the feature is on; the
-    /// bare-Enter account is `default` when visible, else the first visible key.
-    pub fn new(accounts: &[Account], remote: bool, default: Option<&str>) -> Self {
+    /// Visible keys fill the account row; the bare-Enter account is `default` when visible, else
+    /// the first visible key.
+    pub fn new(accounts: &[Account], default: Option<&str>) -> Self {
         let mut visible: Vec<String> = accounts.iter().filter(|a| !a.hidden).map(|a| a.key.clone()).collect();
         if visible.is_empty() {
             visible.extend(accounts.first().map(|a| a.key.clone()));
@@ -169,13 +160,10 @@ impl Roster {
         if let Some(acct) = rows.first_mut() {
             acct.values = visible;
         }
-        if remote {
-            rows.insert(1, RowDef::plain(RowName::Remote, "remote", &["on", "off"]));
-        }
-        // (local) The action sits on this screen: account, remote, action, then the habit rows.
+        // (local) The action sits on this screen: account, action, then the habit rows.
         // Never remembered: an action describes one launch, not a habit (not in PROFILE_FIELDS).
         rows.insert(
-            if remote { 2 } else { 1 },
+            1,
             RowDef::plain(RowName::Action, "action", &["new", "project", "continue", "resume", "worktree"]),
         );
         let tints = accounts.iter().map(|a| (a.key.clone(), a.tint.clone())).collect();
@@ -245,14 +233,9 @@ pub struct LaunchState {
     pub effort: String,
     pub advisor: String,
     pub permission: String,
-    pub remote: String,
     pub action: String,
     pub mode: String,
     pub row: usize,
-    /// Footer button under the mouse (-1 none), row (-1 none), option value ('' none).
-    pub hover: i32,
-    pub hover_row: i32,
-    pub hover_value: String,
     pub profiles: BTreeMap<String, Stash>,
     pub restored: Vec<String>,
     pub restored_age: String,
@@ -272,13 +255,9 @@ impl LaunchState {
             effort: "default".into(),
             advisor: "default".into(),
             permission: "default".into(),
-            remote: "on".into(),
             action: "new".into(),
             mode: "normal".into(),
             row: 0,
-            hover: -1,
-            hover_row: -1,
-            hover_value: String::new(),
             profiles: BTreeMap::new(),
             restored: Vec::new(),
             restored_age: String::new(),
@@ -292,7 +271,6 @@ impl LaunchState {
     pub fn get(&self, row: RowName) -> &str {
         match row {
             RowName::Account => &self.account,
-            RowName::Remote => &self.remote,
             RowName::Action => &self.action,
             RowName::Model => &self.model,
             RowName::Effort => &self.effort,
@@ -305,7 +283,6 @@ impl LaunchState {
     pub fn set(&mut self, row: RowName, value: &str) {
         let slot = match row {
             RowName::Account => &mut self.account,
-            RowName::Remote => &mut self.remote,
             RowName::Action => &mut self.action,
             RowName::Model => &mut self.model,
             RowName::Effort => &mut self.effort,

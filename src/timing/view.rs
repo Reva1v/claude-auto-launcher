@@ -118,7 +118,7 @@ pub fn show_timings(term: &mut dyn Term, t: &Timings) -> Result<(), UiStop> {
             Event::Key(k) if k.is(vk::DOWN) => top = (top + 1).min(tree.len().saturating_sub(1)),
             Event::Key(k) if k.is(vk::PAGE_UP) => top = top.saturating_sub(page),
             Event::Key(k) if k.is(vk::PAGE_DOWN) => top = (top + page).min(tree.len().saturating_sub(1)),
-            Event::Key(_) | Event::Mouse(_) | Event::Resize => {}
+            Event::Key(_) | Event::Resize => {}
         }
     }
 }

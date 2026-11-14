@@ -1,5 +1,5 @@
-//! Frame pieces every screen shares (`Screens.ps1` middle): the footer as data, radio rows, click
-//! spans, the row map, and the per-line truncate-then-paint chain. Pure.
+//! Frame pieces every screen shares (`Screens.ps1` middle): the footer as data, radio rows and the
+//! per-line truncate-then-paint chain. Pure.
 
 use crate::layout::{display_width, limit_line, split_text_lines};
 use crate::theme::{self, Glyphs};
@@ -22,13 +22,14 @@ pub struct Style {
     pub ascii: bool,
 }
 
-/// A clickable or plain hint of the footer.
+/// A button or plain hint of the footer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hint {
     pub token: String,
     pub label: String,
-    pub clickable: bool,
-    /// The `ConsoleKey` name a click stands in for ('' when `ch` carries it).
+    pub button: bool,
+    /// The `ConsoleKey` name the button stands for ('' when `ch` carries it); it names the button
+    /// a footer lights.
     pub key: String,
     pub ch: Option<char>,
 }
@@ -38,7 +39,7 @@ impl Hint {
         Self {
             token: token.into(),
             label: label.into(),
-            clickable: false,
+            button: false,
             key: String::new(),
             ch: None,
         }
@@ -48,7 +49,7 @@ impl Hint {
         Self {
             token: token.into(),
             label: label.into(),
-            clickable: true,
+            button: true,
             key: key.into(),
             ch: None,
         }
@@ -58,7 +59,7 @@ impl Hint {
         Self {
             token: token.into(),
             label: label.into(),
-            clickable: true,
+            button: true,
             key: String::new(),
             ch: Some(ch),
         }
@@ -66,7 +67,7 @@ impl Hint {
 }
 
 /// Columns of one hint on its footer line. `start`/`end` cover token and label (-1 when the hint
-/// is not clickable); `key_start`/`key_end` the token alone. Character columns of the plain text.
+/// is not a button); `key_start`/`key_end` the token alone. Character columns of the plain text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FooterSpan {
     pub start: i32,
@@ -89,14 +90,13 @@ pub struct Footer {
     pub lines: Vec<FooterLine>,
 }
 
-/// `New-HintFooter`: one list drives what is printed, where it can be clicked and which key a
-/// click means. All hints on one line when they fit `width` (0 = never wrap); else the plain
-/// (not clickable) hints drop, and the buttons left go on one line or into an aligned grid with
-/// the most columns that fit. A hint is never split.
+/// `New-HintFooter`: one list drives what is printed and which hints are buttons. All hints on one
+/// line when they fit `width` (0 = never wrap); else the plain hints drop, and the buttons left go
+/// on one line or into an aligned grid with the most columns that fit. A hint is never split.
 pub fn new_hint_footer(hints: &[Hint], g: &Glyphs, width: usize, plain: bool) -> Footer {
     let sep = format!("  {}  ", g.hint_sep);
     let token_of = |h: &Hint| {
-        if !h.clickable {
+        if !h.button {
             h.token.clone()
         } else if plain {
             format!("[{}]", h.token)
@@ -115,7 +115,7 @@ pub fn new_hint_footer(hints: &[Hint], g: &Glyphs, width: usize, plain: bool) ->
     let one_line =
         |hs: &[&Hint]| 2 + hs.iter().map(|h| display_width(&piece_of(h))).sum::<usize>() + display_width(&sep) * hs.len().saturating_sub(1);
     let all: Vec<&Hint> = hints.iter().collect();
-    let buttons: Vec<&Hint> = hints.iter().filter(|h| h.clickable).collect();
+    let buttons: Vec<&Hint> = hints.iter().filter(|h| h.button).collect();
     let (shown, columns) = if width == 0 || one_line(&all) <= width || buttons.is_empty() {
         (all, hints.len().max(1))
     } else if one_line(&buttons) <= width {
@@ -153,12 +153,12 @@ pub fn new_hint_footer(hints: &[Hint], g: &Glyphs, width: usize, plain: bool) ->
             let end = text.chars().count() - 1;
             let col = |v: usize| i32::try_from(v).unwrap_or(i32::MAX);
             spans.push(FooterSpan {
-                start: if h.clickable { col(start) } else { -1 },
-                end: if h.clickable { col(end) } else { -1 },
+                start: if h.button { col(start) } else { -1 },
+                end: if h.button { col(end) } else { -1 },
                 key_start: start,
                 key_end: token_end,
-                key: if h.clickable { h.key.clone() } else { String::new() },
-                ch: if h.clickable { h.ch } else { None },
+                key: if h.button { h.key.clone() } else { String::new() },
+                ch: if h.button { h.ch } else { None },
                 line: r,
             });
         }
@@ -178,23 +178,10 @@ fn column_widths(hints: &[&Hint], k: usize, piece_of: &dyn Fn(&Hint) -> String) 
     w
 }
 
-/// Which footer button is lit: by (key, char), so a wrapped footer stays correct.
+/// Which footer buttons are lit: by (key, char), so a wrapped footer stays correct.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FooterLight {
-    pub hover: Option<(String, Option<char>)>,
     pub selected: Vec<(String, Option<char>)>,
-}
-
-/// `Get-FooterHover`: the (key, char) a hovered clickable-span INDEX names.
-pub fn footer_hover(footer: &Footer, hover: i32) -> Option<(String, Option<char>)> {
-    let i = usize::try_from(hover).ok()?;
-    footer
-        .lines
-        .iter()
-        .flat_map(|l| &l.spans)
-        .filter(|s| s.start >= 0)
-        .nth(i)
-        .map(|s| (s.key.clone(), s.ch))
 }
 
 fn char_slice(chars: &[char], from: usize, to_inclusive: usize) -> String {
@@ -223,16 +210,15 @@ pub fn add_hint_color(line: &str, spans: &[FooterSpan], enabled: bool, light: &F
         );
         out.push_str(theme::RESET);
         let id = (s.key.clone(), s.ch);
-        let hovered = s.start >= 0 && light.hover.as_ref() == Some(&id);
         let selected = s.start >= 0 && light.selected.contains(&id);
-        let cap = if hovered || selected {
+        let cap = if selected {
             format!("{}{}", theme::ACCENT_BG, theme::ACCENT_FG)
         } else if s.start >= 0 {
             format!("{}{}", theme::BUTTON_BG, theme::BUTTON_FG)
         } else {
             theme::DIM.to_owned()
         };
-        let label_tint = if hovered || selected { theme::BOLD } else { theme::DIM };
+        let label_tint = if selected { theme::BOLD } else { theme::DIM };
         out.push_str(&cap);
         out.push_str(&char_slice(&chars, s.key_start, s.key_end));
         out.push_str(theme::RESET);
@@ -256,47 +242,9 @@ pub fn add_hint_color(line: &str, spans: &[FooterSpan], enabled: bool, light: &F
     out
 }
 
-/// One click cell: inclusive frame columns and the value it stands for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CellSpan {
-    pub start: i32,
-    pub end: i32,
-    pub value: String,
-}
-
-/// `Measure-CellSpans`: columns in DISPLAY CELLS of pieces about to be joined.
-pub fn measure_cell_spans(pieces: &[String], joiner: &str, start_x: usize, values: &[String]) -> Vec<CellSpan> {
-    let mut x = i32::try_from(start_x).unwrap_or(0);
-    let jw = i32::try_from(display_width(joiner)).unwrap_or(0);
-    pieces
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let w = i32::try_from(display_width(p)).unwrap_or(0);
-            let span = CellSpan {
-                start: x,
-                end: x + w - 1,
-                value: values.get(i).cloned().unwrap_or_default(),
-            };
-            x += w + jw;
-            span
-        })
-        .collect()
-}
-
-/// Where a value's piece sits in CHARACTERS of the unmarked row (for a memo's band).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CharSpan {
-    pub value: String,
-    pub start: usize,
-    pub length: usize,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RadioRow {
     pub text: String,
-    pub cells: Vec<CellSpan>,
-    pub chars: Vec<CharSpan>,
     pub compact: bool,
 }
 
@@ -311,7 +259,6 @@ pub struct RadioSpec<'a> {
     pub texts: &'a [String],
     pub label_width: usize,
     pub max_width: usize,
-    pub hover: &'a str,
     pub compact: bool,
 }
 
@@ -324,7 +271,7 @@ fn pad_right(s: &str, width: usize) -> String {
     }
 }
 
-/// `New-RadioRow`: `label  ○ a ● [b] ○ c` with a click cell per value. The compact form drops the
+/// `New-RadioRow`: `label  ○ a ● [b] ○ c`. The compact form drops the
 /// glyphs; a value whose label carries a space has no readable compact form.
 pub fn new_radio_row(spec: &RadioSpec<'_>, g: &Glyphs) -> RadioRow {
     let label_part = pad_right(&theme::strip_ctl(spec.label), spec.label_width);
@@ -345,36 +292,8 @@ pub fn new_radio_row(spec: &RadioSpec<'_>, g: &Glyphs) -> RadioRow {
                 }
             })
             .collect();
-        let mut at = spec.prefix.chars().count() + label_part.chars().count();
-        let chars = plain
-            .iter()
-            .zip(spec.values)
-            .map(|(p, v)| {
-                let span = CharSpan {
-                    value: v.clone(),
-                    start: at,
-                    length: p.chars().count(),
-                };
-                at += p.chars().count() + 1;
-                span
-            })
-            .collect();
-        let pieces: Vec<String> = plain
-            .iter()
-            .zip(spec.values)
-            .map(|(p, v)| {
-                if !spec.hover.is_empty() && v.eq_ignore_ascii_case(spec.hover) {
-                    theme::add_hover_span(p)
-                } else {
-                    p.clone()
-                }
-            })
-            .collect();
-        let cells = measure_cell_spans(&pieces, " ", display_width(&format!("{}{label_part}", spec.prefix)), spec.values);
         RadioRow {
-            text: format!("{}{label_part}{}", spec.prefix, pieces.join(" ")),
-            cells,
-            chars,
+            text: format!("{}{label_part}{}", spec.prefix, plain.join(" ")),
             compact,
         }
     };
@@ -389,63 +308,23 @@ pub fn new_radio_row(spec: &RadioSpec<'_>, g: &Glyphs) -> RadioRow {
     build(true)
 }
 
-/// A launch-shaped row in the row map: its index, name, frame line and option cells.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RowHit {
-    pub index: usize,
-    pub name: String,
-    pub y: i32,
-    pub cells: Vec<CellSpan>,
-}
-
-/// A list-shaped row map (picker, project screen): rows one per line from `first_row_y`, or at
-/// the explicit `row_ys` when separators break the list up.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ListMap {
-    pub first_row_y: i32,
-    pub row_count: i32,
-    pub start: i32,
-    pub row_ys: Vec<i32>,
-}
-
-/// The project screen's action row.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ActionHit {
-    pub y: i32,
-    pub cells: Vec<CellSpan>,
-}
-
-/// Where everything landed, filled by the code that drew it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RowMap {
-    pub rows: Vec<RowHit>,
-    pub list: Option<ListMap>,
-    pub action: Option<ActionHit>,
-    pub footer_y: Option<i32>,
-    pub footer: Vec<FooterSpan>,
-    pub footer_lines: usize,
-}
-
-/// A finished frame: its lines and its row map.
+/// A finished frame.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Frame {
     pub lines: Vec<String>,
-    pub map: RowMap,
 }
 
-/// A screen's body painter (`Add-LaunchColor`, `Add-PickerColor`), run after dim spans and before
-/// the hover band.
+/// A screen's body painter (`Add-LaunchColor`, `Add-PickerColor`), run after dim spans.
 pub type BodyPainter<'a> = &'a dyn Fn(&str, bool) -> String;
 
-/// `Format-FrameLine`, body lines: truncate, dim spans, the body painter, the hover band LAST.
+/// `Format-FrameLine`, body lines: truncate, dim spans, then the body painter.
 pub fn format_body_line(line: &str, width: usize, style: Style, painter: BodyPainter<'_>) -> String {
     let l = limit_line(line, width, style.ascii);
     let l = theme::add_dim_span_color(&l, style.color);
-    let l = painter(&l, style.color);
-    theme::add_hover_span_color(&l, style.color)
+    painter(&l, style.color)
 }
 
-/// `Complete-PickerFrame` without the memo: appends the footer, records its spans, paints.
+/// `Complete-PickerFrame`: paints the body and appends the footer.
 pub fn complete_frame(
     lines: &[String],
     footer: &Footer,
@@ -453,20 +332,12 @@ pub fn complete_frame(
     style: Style,
     painter: BodyPainter<'_>,
     light: &FooterLight,
-    map: &mut RowMap,
 ) -> Vec<String> {
-    let footer_index = lines.len();
     let mut out_lines: Vec<String> = lines.iter().map(|l| format_body_line(l, width, style, painter)).collect();
-    let mut clickable = Vec::new();
     for fl in &footer.lines {
         let text = limit_line(&theme::add_dim_span_color(&fl.text, false), width, style.ascii);
-        let len = i32::try_from(text.chars().count()).unwrap_or(i32::MAX);
-        clickable.extend(fl.spans.iter().filter(|s| s.start >= 0 && s.end < len).cloned());
         out_lines.push(add_hint_color(&text, &fl.spans, style.color, light));
     }
-    map.footer_y = Some(i32::try_from(footer_index).unwrap_or(0));
-    map.footer = clickable;
-    map.footer_lines = footer.lines.len();
     out_lines
 }
 

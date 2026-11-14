@@ -48,7 +48,7 @@ if ($LASTEXITCODE -ne 0) { throw "demo-setup: subst ${letter}: failed with $LAST
 $env:CLAUDE_AUTO_DEMO_DRIVE = "${letter}:"
 
 # Invented sessions from demo-sessions.json, each dated its minutes ago.
-# The main account's own root: sharing is off in the demo roster, so its picker reads here.
+# The main account's own root: its picker reads here.
 $projectsRoot = Join-Path $t '.claude' -AdditionalChildPath 'projects'
 $n = 0
 foreach ($s in (Get-Content -Raw -LiteralPath 'docs/media/demo-sessions.json' | ConvertFrom-Json)) {

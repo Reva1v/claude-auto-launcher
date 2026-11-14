@@ -1,4 +1,4 @@
-//! The no-UI prompts (`claude-auto.ps1` fallback): the account letters, then the remote question.
+//! The no-UI prompt (`claude-auto.ps1` fallback): the account letters.
 
 use std::collections::BTreeMap;
 
@@ -7,8 +7,8 @@ use crate::out::{self, Fg};
 
 use super::Run;
 
-/// The no-UI prompts: the roster's account letters, then the remote question.
-pub(super) fn fallback_prompts(run: &Run, choice: &mut String, remote: &mut bool) {
+/// The no-UI prompt: the roster's account letters.
+pub(super) fn fallback_prompts(run: &Run, choice: &mut String) {
     let accounts = &run.cfg.accounts;
     let prefixes = account_prefixes(accounts.iter().map(|a| a.key.as_str()).collect::<Vec<_>>().as_slice());
     let visible: Vec<&config::Account> = accounts.iter().filter(|a| !a.hidden).collect();
@@ -27,12 +27,6 @@ pub(super) fn fallback_prompts(run: &Run, choice: &mut String, remote: &mut bool
         );
         let answer = read_line();
         *choice = resolve_account_answer(&answer, &prefixes, choice);
-    }
-    if run.cfg.remote {
-        out::inline("Remote: [Enter] on / [n] off : ", Fg::Cyan);
-        if read_line().starts_with('n') {
-            *remote = false;
-        }
     }
 }
 

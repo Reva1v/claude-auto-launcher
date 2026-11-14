@@ -1,16 +1,12 @@
-//! Environment around a launch (`Env.ps1`, `sharing/`), worker W3 (see PORTING.md): profiles
-//! and the MCP mirror, secrets, sharing repair (hardlinks, symlinks, junctions, ACL), launch
-//! hooks, MCP discovery incl. Rider, the model catalog, rate limits. The entry points here print;
+//! Environment around a launch (`Env.ps1`), worker W3 (see PORTING.md): profiles, secrets, launch
+//! hooks, MCP configs, the model catalog, rate limits. The entry points here print;
 //! the decisions live in `env/*` and return notes.
 
 mod hooks;
 mod limits;
 mod mcp;
-mod mirror;
 mod models;
 mod secrets;
-mod sharing;
-mod win_fs;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -23,7 +19,6 @@ use crate::out::{self, Fg};
 use crate::types::{ChildEnv, DefaultLabels, Limits};
 
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-pub(crate) const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 /// One `Write-Host` line a step wants printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,79 +39,29 @@ fn print(notes: &[Note]) {
     }
 }
 
-/// `ConvertTo-SortedJson` / the mirror's `canonical`: keys sorted at every level, array order
-/// kept, so key order never decides equality.
-pub(crate) fn sorted_json(v: &Value) -> String {
-    match v {
-        Value::Array(a) => format!("[{}]", a.iter().map(sorted_json).collect::<Vec<_>>().join(",")),
-        Value::Object(m) => {
-            let mut keys: Vec<&String> = m.keys().collect();
-            keys.sort();
-            let parts: Vec<String> = keys
-                .iter()
-                .map(|k| format!("{}:{}", Value::String((*k).clone()), sorted_json(&m[k.as_str()])))
-                .collect();
-            format!("{{{}}}", parts.join(","))
-        }
-        other => other.to_string(),
-    }
-}
-
 fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from)
 }
 
-/// `Set-ClaudeProfile` with the mirror injected: the account line, then (sharing on, not preview,
-/// a secondary account) the MCP mirror's one line.
-fn profile_notes(
-    cfg: &Config,
-    account: &str,
-    preview: bool,
-    child: &mut ChildEnv,
-    mirror: &mut dyn FnMut(&str) -> Result<String, String>,
-) -> Result<Vec<Note>, String> {
+/// `Set-ClaudeProfile`: the account line in its tint.
+fn profile_notes(cfg: &Config, account: &str, child: &mut ChildEnv) -> Result<Vec<Note>, String> {
     let Some(a) = cfg.accounts.iter().find(|a| a.key == account) else {
         let keys: Vec<&str> = cfg.accounts.iter().map(|a| a.key.as_str()).collect();
         return Err(format!("unknown account '{account}' (roster: {})", keys.join(", ")));
     };
-    let mut notes = vec![Note::new(format!("-> {}", a.label), Fg::from_tint(&a.tint))];
     if a.canonical {
         child.remove("CLAUDE_CONFIG_DIR");
-        return Ok(notes);
+    } else {
+        child.set("CLAUDE_CONFIG_DIR", &a.root);
     }
-    child.set("CLAUDE_CONFIG_DIR", &a.root);
-    // The mirror REWRITES the target's .claude.json: never in preview.
-    if !cfg.sharing || preview {
-        return Ok(notes);
-    }
-    match mirror(&a.root) {
-        Ok(msg) if !msg.is_empty() => notes.push(Note::new(format!("  MCP mirror: {msg}"), Fg::DarkGray)),
-        Ok(_) => {}
-        Err(msg) => notes.push(Note::new(format!("  project MCP mirror failed: {msg}"), Fg::DarkYellow)),
-    }
-    Ok(notes)
+    Ok(vec![Note::new(format!("-> {}", a.label), Fg::from_tint(&a.tint))])
 }
 
 /// `Set-ClaudeProfile`: the canonical account is the ABSENCE of `CLAUDE_CONFIG_DIR`. Prints the
-/// account line in its tint; with sharing on and outside preview, mirrors MCP servers.
-pub fn set_profile(cfg: &Config, account: &str, preview: bool, child: &mut ChildEnv) -> Result<(), String> {
-    print(&profile_notes(cfg, account, preview, child, &mut mirror_project_mcp)?);
+/// account line in its tint.
+pub fn set_profile(cfg: &Config, account: &str, child: &mut ChildEnv) -> Result<(), String> {
+    print(&profile_notes(cfg, account, child)?);
     Ok(())
-}
-
-/// The MCP mirror (formerly `sharing/claude-mirror-mcp.mjs` under node) from `~\.claude.json` into
-/// `<root>\.claude.json`. `Ok(one-line summary)`, `Err(one-line reason)`.
-pub fn mirror_project_mcp(root: &str) -> Result<String, String> {
-    let opts = mirror::Options::from_vars(
-        std::env::var("CLAUDE_AUTO_MIRROR_EXCLUDE").ok().as_deref(),
-        std::env::var("CLAUDE_AUTO_MIRROR_SECRETS").ok().as_deref(),
-    );
-    mirror::run(
-        &home().join(".claude.json"),
-        &Path::new(root).join(".claude.json"),
-        &mut mirror::RealFs,
-        &opts,
-    )
 }
 
 /// `Import-ProjectSecrets`: one file per variable, tiers shared -> org -> project, reserved shell
@@ -143,34 +88,6 @@ pub fn set_project_directory(project: &str) -> bool {
     std::env::set_current_dir(project).is_ok()
 }
 
-/// The canonical root and every secondary root, from the roster.
-fn roots(cfg: &Config) -> Option<(PathBuf, Vec<PathBuf>)> {
-    let work = PathBuf::from(&cfg.canonical()?.root);
-    Some((
-        work,
-        cfg.accounts
-            .iter()
-            .filter(|a| !a.canonical)
-            .map(|a| PathBuf::from(&a.root))
-            .collect(),
-    ))
-}
-
-/// `Repair-SharedProfiles`: profile roots, hardlinked files, junctions with their ACL shield, the
-/// `CLAUDE.md` symlink. Sharing off or preview: touches nothing.
-pub fn repair_shared_profiles(cfg: &Config, preview: bool) {
-    if !cfg.sharing || preview {
-        return;
-    }
-    let Some((work, secondary)) = roots(cfg) else { return };
-    let mut icacls = sharing::real_icacls;
-    let mut seams = sharing::Seams {
-        symlink: &sharing::real_symlink,
-        icacls: &mut icacls,
-    };
-    print(&sharing::repair_all(&work, &secondary, sharing::SHARED, &mut seams));
-}
-
 /// `Invoke-LaunchHooks`: each configured hook, best-effort, one line on failure.
 pub fn run_launch_hooks(hooks: &[Vec<String>]) {
     run_launch_hooks_with_env(hooks, &ChildEnv::default(), &crate::timing::Timings::default());
@@ -183,22 +100,9 @@ pub fn run_launch_hooks_with_env(hooks: &[Vec<String>], child: &ChildEnv, tm: &c
     print(&hooks::run(hooks, child, tm));
 }
 
-/// `Get-McpConfigPaths`: the configured extras that exist, plus the Rider MCP endpoint per
-/// `riderMcp` in a per-PID temp file (named, never written, in preview).
-pub fn mcp_config_paths(cfg: &Config, preview: bool) -> Vec<String> {
-    let procs = crate::sys::process_table();
-    let rider: Vec<u32> = procs.iter().filter(|p| mcp::is_rider(&p.name)).map(|p| p.pid).collect();
-    let ports = || mcp::rider_ports(&rider);
-    let probe = mcp::Probe {
-        rider_running: !rider.is_empty(),
-        ports: &ports,
-        is_mcp: mcp::is_mcp_port,
-        temp: std::env::temp_dir(),
-        pid: std::process::id(),
-    };
-    let (paths, notes) = mcp::config_paths(&cfg.extra_mcp_configs, cfg.rider_mcp, preview, &probe);
-    print(&notes);
-    paths
+/// `Get-McpConfigPaths`: the configured extras that exist.
+pub fn mcp_config_paths(cfg: &Config) -> Vec<String> {
+    mcp::config_paths(&cfg.extra_mcp_configs)
 }
 
 /// The catalog of this run, set once by `model_family_labels`; `None` inside = static labels.
@@ -338,82 +242,11 @@ mod tests {
         };
         let cfg = crate::config::parse_config(include_str!("../tests/fixtures/config-four.json"), "x", &ctx);
         let mut child = ChildEnv::default();
-        set_profile(&cfg, "personal", true, &mut child).unwrap();
+        set_profile(&cfg, "personal", &mut child).unwrap();
         assert_eq!(child.effective("CLAUDE_CONFIG_DIR").as_deref(), Some(r"C:\h\.claude-acct2"));
-        set_profile(&cfg, "work", true, &mut child).unwrap();
+        set_profile(&cfg, "work", &mut child).unwrap();
         assert_eq!(child.vars.last(), Some(&("CLAUDE_CONFIG_DIR".to_owned(), None)));
-        assert!(set_profile(&cfg, "nope", true, &mut child).is_err());
-    }
-
-    fn four(home: &Path) -> Config {
-        let ctx = crate::config::PathCtx {
-            home: home.to_path_buf(),
-            cwd: home.to_path_buf(),
-        };
-        crate::config::parse_config(include_str!("../tests/fixtures/config-four.json"), "x", &ctx)
-    }
-
-    #[test]
-    fn preview_never_runs_the_mirror_and_each_secondary_gets_its_own_root() {
-        let cfg = four(Path::new(r"C:\h"));
-        let mut roots: Vec<String> = Vec::new();
-        let mut rec = |r: &str| -> Result<String, String> {
-            roots.push(r.to_owned());
-            Ok(String::new())
-        };
-        let mut child = ChildEnv::default();
-        let n = profile_notes(&cfg, "personal", true, &mut child, &mut rec).unwrap();
-        assert_eq!(
-            n.iter().filter(|x| x.text.contains("->")).count(),
-            1,
-            "preview still announces the account"
-        );
-        for k in ["personal", "shared", "low", "work"] {
-            profile_notes(&cfg, k, false, &mut child, &mut rec).unwrap();
-        }
-        assert_eq!(
-            roots,
-            [r"C:\h\.claude-acct2", r"C:\h\.claude-shared", r"C:\h\.claude-low"],
-            "once per secondary, never in preview"
-        );
-        let mut line = |_: &str| -> Result<String, String> { Ok("graph @ user".into()) };
-        let n = profile_notes(&cfg, "low", false, &mut child, &mut line).unwrap();
-        assert_eq!(n[1].text, "  MCP mirror: graph @ user");
-        let mut bad = |_: &str| -> Result<String, String> { Err("claude-mirror-mcp: target file is not valid JSON".into()) };
-        let n = profile_notes(&cfg, "low", false, &mut child, &mut bad).unwrap();
-        assert_eq!(
-            (n[1].text.as_str(), n[1].fg),
-            (
-                "  project MCP mirror failed: claude-mirror-mcp: target file is not valid JSON",
-                Fg::DarkYellow
-            )
-        );
-    }
-
-    #[test]
-    fn repair_in_preview_touches_nothing() {
-        let home = std::env::temp_dir().join(format!("claude-auto-rs-preview-{}", crate::log::new_run_id()));
-        let (work, personal) = (home.join(".claude"), home.join(".claude-acct2"));
-        std::fs::create_dir_all(work.join("projects")).unwrap();
-        std::fs::create_dir_all(&personal).unwrap();
-        std::fs::write(work.join("settings.json"), r#"{"theme":"work"}"#).unwrap();
-        std::fs::write(work.join("CLAUDE.md"), "# global").unwrap();
-        std::fs::write(personal.join("settings.json"), r#"{"theme":"drifted"}"#).unwrap();
-        let before = std::fs::metadata(personal.join("settings.json")).unwrap().modified().unwrap();
-        repair_shared_profiles(&four(&home), true);
-        assert_eq!(
-            std::fs::read_to_string(personal.join("settings.json")).unwrap(),
-            r#"{"theme":"drifted"}"#
-        );
-        assert_eq!(
-            std::fs::metadata(personal.join("settings.json")).unwrap().modified().unwrap(),
-            before
-        );
-        assert!(!personal.join("projects").exists(), "preview: no junction is created");
-        assert!(!personal.join("CLAUDE.md").exists(), "symlink preview: nothing is created");
-        assert!(!personal.join("settings.json.pre-relink").exists());
-        assert!(!home.join(".claude-shared").exists(), "preview: no profile root is created");
-        std::fs::remove_dir_all(&home).unwrap();
+        assert!(set_profile(&cfg, "nope", &mut child).is_err());
     }
 
     #[test]
@@ -427,15 +260,5 @@ mod tests {
         );
         assert_eq!(catalog_note(Some(&(cat, models::Source::Cache))), None, "a cache hit is silent");
         assert_eq!(catalog_note(None), None);
-    }
-
-    #[test]
-    fn sorted_json_ignores_key_order_only() {
-        let a: Value = serde_json::from_str(r#"{"b":[1,{"y":2,"x":1}],"a":"s"}"#).unwrap();
-        let b: Value = serde_json::from_str(r#"{"a":"s","b":[1,{"x":1,"y":2}]}"#).unwrap();
-        let c: Value = serde_json::from_str(r#"{"a":"s","b":[{"x":1,"y":2},1]}"#).unwrap();
-        assert_eq!(sorted_json(&a), sorted_json(&b));
-        assert_ne!(sorted_json(&a), sorted_json(&c));
-        assert_eq!(sorted_json(&b), r#"{"a":"s","b":[1,{"x":1,"y":2}]}"#);
     }
 }

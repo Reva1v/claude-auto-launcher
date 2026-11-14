@@ -5,9 +5,6 @@
     { "key": "shared",   "root": "~/.claude-shared",       "label": "shared account",      "tint": "Cyan", "hidden": true },
     { "key": "low",      "root": "~/.claude-low",          "label": "low account",         "tint": "Blue" }
   ],
-  "sharing": true,
-  "remote": true,
-  "riderMcp": "auto",
   "extraMcpConfigs": ["~/.claude/mcp-shared.json"],
   "launchHooks": [],
   "maintenanceActions": [ { "key": "i", "label": "full reindex", "script": "C:/nope/reindex.ps1", "confirmTwice": true } ]

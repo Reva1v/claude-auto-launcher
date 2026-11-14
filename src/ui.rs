@@ -1,15 +1,12 @@
 //! The terminal shell of every screen (`Ui.ps1` top): alternate buffer, flicker-free frame
-//! writes, the event wait, hit-testing a click against a row map, and the scripted preview term.
+//! writes, the event wait, and the scripted preview term.
 
 pub mod screen_loop;
 
 use std::collections::VecDeque;
 
-use crate::frame::{FooterSpan, RowMap};
 use crate::input::console::ConsoleInput;
-use windows_sys::Win32::System::Console::{KEY_EVENT, MOUSE_EVENT};
-
-use crate::input::{Event, KeyPress, MouseEvent, VtOutcome, decode_csi, decode_x10, mouse_from_record};
+use crate::input::{Event, KeyPress};
 use crate::log::Logger;
 use crate::out;
 use crate::sys::{self, Handle};
@@ -31,50 +28,6 @@ pub fn frame_bytes(lines: &[String]) -> String {
     }
     s.push_str("\x1b[J");
     s
-}
-
-/// The last row activation, carried across screens (P14): a gesture's twin record reaches the
-/// next screen, which must not read it as a press of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Activation {
-    pub x: i32,
-    pub y: i32,
-    pub at: Option<u64>,
-    pub queued: bool,
-}
-
-/// One waiting input record, decoded only as far as the twin test needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Peeked {
-    Mouse(MouseEvent),
-    KeyDown(char),
-    Other,
-}
-
-fn is_press(m: &MouseEvent) -> bool {
-    m.left && !m.is_move && m.wheel == 0
-}
-
-/// Is a mouse button press waiting? A console mouse record counts when it is a left press; in
-/// text-mouse mode the key records spell SGR (`ESC [ <`) or X10 (`ESC [ M`) reports, and one
-/// counts when it decodes to a press. Motion, wheel, releases and keys never count.
-pub fn press_waiting(recs: &[Peeked]) -> bool {
-    if recs.iter().any(|r| matches!(r, Peeked::Mouse(m) if is_press(m))) {
-        return true;
-    }
-    let text: Vec<char> = recs
-        .iter()
-        .filter_map(|r| if let Peeked::KeyDown(c) = r { Some(*c) } else { None })
-        .collect();
-    text.split(|c| *c == '\x1b').any(|seq| match seq {
-        ['[', 'M', b, x, y, ..] => decode_x10(&['M', *b, *x, *y].map(u32::from)).is_some_and(|m| is_press(&m)),
-        ['[', '<', ..] => {
-            let end = seq.iter().position(|c| *c == 'M' || *c == 'm').map_or(seq.len(), |i| i + 1);
-            let s: String = seq.iter().take(end).collect();
-            matches!(decode_csi(&s), VtOutcome::Mouse(m) if is_press(&m))
-        }
-        _ => false,
-    })
 }
 
 /// Why a screen stopped without an answer.
@@ -103,17 +56,8 @@ pub trait Term {
     fn paint(&mut self, lines: &[String]);
     /// `Wait-KeyOrResize`: the next event; `Resize` when the size moved from `size`.
     fn wait(&mut self, size: (usize, usize)) -> Result<Event, UiStop>;
-    fn window_top(&mut self) -> i32;
-    /// One non-blocking look: is another record already waiting?
-    fn input_pending(&mut self) -> bool;
-    /// One non-blocking look: is a mouse button press among the waiting records? Only a press
-    /// marks a twin: motion (psmux streams it) and keys never do.
-    fn press_pending(&mut self) -> bool {
-        self.input_pending()
-    }
     /// When the terminal delivered the record being handled (monotonic ms), if known.
     fn record_time(&self) -> Option<u64>;
-    fn last_activation(&mut self) -> &mut Option<Activation>;
     /// Drops input queued while a child owned the screen.
     fn drain(&mut self);
     fn logger(&self) -> &Logger;
@@ -128,11 +72,8 @@ pub struct ConsoleTerm {
     out: Option<Handle>,
     pub input: Option<ConsoleInput>,
     alt: bool,
-    activation: Option<Activation>,
     logger: Logger,
     vt_restore: Option<(Handle, u32)>,
-    /// A second CONIN$ handle onto the same queue, for peeking without consuming.
-    peek: Option<Handle>,
 }
 
 const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
@@ -153,10 +94,8 @@ impl ConsoleTerm {
             out,
             input,
             alt,
-            activation: None,
             logger,
             vt_restore,
-            peek: Handle::open_console("CONIN$"),
         }
     }
 
@@ -208,53 +147,12 @@ impl Term for ConsoleTerm {
             if let Some(ev) = input.read_event(60) {
                 return Ok(ev);
             }
-            let pending = input.pending();
             input.flush_trace();
-            if let Some(a) = self.activation.as_mut()
-                && a.queued
-                && !pending
-            {
-                a.queued = false;
-            }
         }
-    }
-
-    fn window_top(&mut self) -> i32 {
-        self.out.as_ref().and_then(sys::window_size).map_or(0, |(_, _, t)| t)
-    }
-
-    fn input_pending(&mut self) -> bool {
-        self.input.as_ref().is_some_and(ConsoleInput::pending)
-    }
-
-    fn press_pending(&mut self) -> bool {
-        if !self.input_pending() {
-            return false;
-        }
-        let Some(h) = self.peek.as_ref() else { return false };
-        let recs: Vec<Peeked> = sys::peek_records(h, 128)
-            .iter()
-            .map(|r| match u32::from(r.EventType) {
-                MOUSE_EVENT => {
-                    let (x, y, buttons, flags) = sys::mouse_fields(r);
-                    Peeked::Mouse(mouse_from_record(x, y, buttons, flags))
-                }
-                KEY_EVENT => match sys::key_fields(r) {
-                    (true, _, ch, _) => char::from_u32(u32::from(ch)).map_or(Peeked::Other, Peeked::KeyDown),
-                    _ => Peeked::Other,
-                },
-                _ => Peeked::Other,
-            })
-            .collect();
-        press_waiting(&recs)
     }
 
     fn record_time(&self) -> Option<u64> {
         self.input.as_ref().and_then(ConsoleInput::last_record_ms)
-    }
-
-    fn last_activation(&mut self) -> &mut Option<Activation> {
-        &mut self.activation
     }
 
     fn drain(&mut self) {
@@ -281,8 +179,8 @@ impl Term for ConsoleTerm {
         if self.alt {
             out::raw("\x1b[?25l");
         }
-        if let Some((mouse, redirected, trace)) = params {
-            self.input = ConsoleInput::open(mouse, redirected, trace);
+        if let Some(trace) = params {
+            self.input = ConsoleInput::open(trace);
         }
         line.trim_end_matches(['\r', '\n']).to_owned()
     }
@@ -295,7 +193,6 @@ pub struct PreviewTerm {
     pub keys: VecDeque<KeyPress>,
     /// Every frame painted, in order, when capturing (tests); printed otherwise.
     pub frames: Option<Vec<Vec<String>>>,
-    activation: Option<Activation>,
     logger: Logger,
 }
 
@@ -305,7 +202,6 @@ impl PreviewTerm {
             size,
             keys,
             frames: capture.then(Vec::new),
-            activation: None,
             logger: Logger {
                 root: std::path::PathBuf::new(),
                 run_id: String::new(),
@@ -343,20 +239,8 @@ impl Term for PreviewTerm {
         self.keys.pop_front().map(Event::Key).ok_or(UiStop::KeysExhausted)
     }
 
-    fn window_top(&mut self) -> i32 {
-        0
-    }
-
-    fn input_pending(&mut self) -> bool {
-        false
-    }
-
     fn record_time(&self) -> Option<u64> {
         None
-    }
-
-    fn last_activation(&mut self) -> &mut Option<Activation> {
-        &mut self.activation
     }
 
     fn drain(&mut self) {}
@@ -385,93 +269,6 @@ pub fn parse_preview_size(spec: Option<&str>) -> (usize, usize) {
         Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
     })
     .unwrap_or((78, 24))
-}
-
-/// Where a click landed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Hit {
-    None,
-    Footer {
-        span: FooterSpan,
-        index: usize,
-    },
-    /// The project screen's action row, and the value cell under the pointer if any.
-    Action {
-        value: Option<String>,
-    },
-    /// A launch-shaped row's option cell.
-    Cell {
-        row: usize,
-        name: String,
-        value: String,
-    },
-    /// A launch-shaped row outside its cells.
-    LaunchRow {
-        row: usize,
-        name: String,
-    },
-    /// A list row (absolute index).
-    ListRow(i32),
-}
-
-/// `Get-ClaudeFooterHit`: which footer hint a click landed on.
-pub fn footer_hit(map: &RowMap, x: i32, y: i32, window_top: i32) -> Option<(FooterSpan, usize)> {
-    let fy = map.footer_y?;
-    let line = (y - window_top) - fy;
-    let line = usize::try_from(line).ok()?;
-    map.footer
-        .iter()
-        .enumerate()
-        .find(|(_, s)| s.line == line && x >= s.start && x <= s.end)
-        .map(|(i, s)| (s.clone(), i))
-}
-
-/// `Get-ClaudeMouseRow`: a buffer row to a list row index, or `None` outside the rows.
-pub fn mouse_row(y: i32, first_row_y: i32, row_count: i32, window_top: i32) -> Option<i32> {
-    if row_count <= 0 {
-        return None;
-    }
-    let row = y - window_top - first_row_y;
-    (0..row_count).contains(&row).then_some(row)
-}
-
-/// `Get-HitAt`: footer first, then the action row, then a launch row and its cell, then a list row.
-pub fn hit_at(map: Option<&RowMap>, x: i32, y: i32, window_top: i32) -> Hit {
-    let Some(map) = map else { return Hit::None };
-    if let Some((span, index)) = footer_hit(map, x, y, window_top) {
-        return Hit::Footer { span, index };
-    }
-    let row_y = y - window_top;
-    if let Some(a) = map.action.as_ref().filter(|a| a.y == row_y) {
-        return Hit::Action {
-            value: a.cells.iter().find(|c| x >= c.start && x <= c.end).map(|c| c.value.clone()),
-        };
-    }
-    if !map.rows.is_empty() {
-        let Some(row) = map.rows.iter().find(|r| r.y == row_y) else {
-            return Hit::None;
-        };
-        return match row.cells.iter().find(|c| x >= c.start && x <= c.end) {
-            Some(c) => Hit::Cell {
-                row: row.index,
-                name: row.name.clone(),
-                value: c.value.clone(),
-            },
-            None => Hit::LaunchRow {
-                row: row.index,
-                name: row.name.clone(),
-            },
-        };
-    }
-    let Some(list) = map.list.as_ref() else { return Hit::None };
-    if !list.row_ys.is_empty() {
-        return list
-            .row_ys
-            .iter()
-            .position(|v| *v == row_y)
-            .map_or(Hit::None, |at| Hit::ListRow(list.start + i32::try_from(at).unwrap_or(0)));
-    }
-    mouse_row(y, list.first_row_y, list.row_count, window_top).map_or(Hit::None, |r| Hit::ListRow(list.start + r))
 }
 
 #[cfg(test)]

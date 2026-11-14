@@ -276,7 +276,7 @@ fn preview_steps_rows_into_launch_arguments() {
     let o = launcher(&d)
         .env("CLAUDE_AUTO_CONFIG", &config)
         .env("CLAUDE_AUTO_PREVIEW", "1")
-        .env("CLAUDE_AUTO_PREVIEW_KEYS", "RightArrow,s,s,s,d,s,d,d,d,d,s,d,Enter")
+        .env("CLAUDE_AUTO_PREVIEW_KEYS", "RightArrow,s,s,d,s,d,d,d,d,s,d,Enter")
         .output()
         .unwrap();
     let out = text(&o);
@@ -289,7 +289,7 @@ fn preview_steps_rows_into_launch_arguments() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// (local) Two accounts with separate stores, no remote: rows are account, action, then the habits.
+/// (local) Two accounts with separate stores: rows are account, action, then the habits.
 /// `b` holds one session recorded in the launcher's working directory.
 fn two_accounts(name: &str) -> PathBuf {
     let d = scratch(name);
@@ -298,9 +298,7 @@ fn two_accounts(name: &str) -> PathBuf {
         "accounts": [
             { "key": "alpha", "root": "~/.claude", "label": "alpha", "tint": "Green" },
             { "key": "beta", "root": "~/.claude-b", "label": "beta", "tint": "Magenta" }
-        ],
-        "sharing": false,
-        "remote": false
+        ]
     });
     std::fs::write(d.join("home").join("config.json"), config.to_string()).unwrap();
     let slug_dir = d.join("home").join(".claude-b").join("projects").join("SLUG");
@@ -371,7 +369,7 @@ fn resume_lists_another_accounts_session_and_preview_copies_nothing() {
 fn phone_launcher(dir: &Path) -> Command {
     std::fs::write(
         dir.join("home").join("config.json"),
-        r#"{"accounts":[{"key":"main","root":"~/.claude","label":"main acc","tint":"Green"},{"key":"alt","root":"~/.claude-alt","label":"alt acc","tint":"Magenta"}],"remote":true,"riderMcp":"off"}"#,
+        r#"{"accounts":[{"key":"main","root":"~/.claude","label":"main acc","tint":"Green"},{"key":"alt","root":"~/.claude-alt","label":"alt acc","tint":"Magenta"}]}"#,
     )
     .unwrap();
     let mut c = launcher(dir);
@@ -483,7 +481,7 @@ fn launcher_options_prints_one_line_of_json_and_leaves_no_trace() {
 fn launcher_options_keeps_config_warnings_off_the_json() {
     let d = scratch("options-warn");
     let mut c = phone_launcher(&d);
-    std::fs::write(d.join("home").join("config.json"), r#"{"nonsense":1,"remote":true}"#).unwrap();
+    std::fs::write(d.join("home").join("config.json"), r#"{"nonsense":1}"#).unwrap();
     c.env("CLAUDE_AUTO_CONFIG", d.join("home").join("config.json"));
     let o = c.arg("--launcher-options").output().unwrap();
     assert_eq!(o.status.code(), Some(0));
@@ -533,7 +531,7 @@ fn launcher_run_refuses_a_bad_request_before_any_side_effect() {
 }
 
 #[test]
-fn launcher_run_starts_claude_in_the_project_and_keeps_the_remembered_remote() {
+fn launcher_run_starts_claude_in_the_project_and_ignores_a_legacy_remote_pref() {
     let d = scratch("run");
     fake_claude_with_cwd(&d);
     let project = d.join("the project");
@@ -561,10 +559,7 @@ fn launcher_run_starts_claude_in_the_project_and_keeps_the_remembered_remote() {
     );
     assert!(out.contains(&format!("CWD [{}]", project.display())), "{out}");
     assert!(out.contains(r".claude-alt]"), "the account's profile: {out}");
-    assert!(
-        out.contains("remote: no installed bridge"),
-        "the saved `off` still takes the ensure path, which alone reports this: {out}"
-    );
+    assert!(!out.contains("remote"), "the launcher no longer touches the bridge: {out}");
 
     assert_eq!(
         std::fs::read_to_string(d.join("prefs.json")).unwrap(),
@@ -602,7 +597,7 @@ fn launcher_run_in_preview_goes_the_same_way_and_launches_and_writes_nothing() {
     assert!(out.contains("--- preview, nothing launched ---"), "no screen first: {out}");
     assert!(out.contains("account            : main"), "{out}");
     assert!(out.contains(&format!("project            : {}", d.display())), "{out}");
-    assert!(out.contains("remote             : True"), "the saved off does not switch it: {out}");
+    assert!(!out.contains("remote"), "no remote line in the summary: {out}");
     assert!(
         out.contains("--model haiku --effort high --permission-mode auto --safe-mode -w"),
         "{out}"

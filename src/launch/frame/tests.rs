@@ -90,11 +90,6 @@ fn wide_frames_match_the_powershell_goldens() {
     let no_labels = DefaultLabels::new();
     let fresh = r.new_state();
     let real = real_state(&r);
-    let mut hover = r.new_state();
-    hover.row = 4;
-    hover.hover = 1;
-    hover.hover_row = 4;
-    hover.hover_value = "max".into();
     let long_bucket: Limits = [(
         "work".to_owned(),
         LimitRecord {
@@ -129,7 +124,7 @@ fn wide_frames_match_the_powershell_goldens() {
         labels: &labels,
         ..base
     };
-    let cases: [(&str, Case<'_>); 6] = [
+    let cases: [(&str, Case<'_>); 5] = [
         ("launch-100x30", Case { ..base }),
         ("launch-100x30-real", Case { ..real_case }),
         ("launch-100x30-real-color", Case { style: color, ..real_case }),
@@ -139,17 +134,6 @@ fn wide_frames_match_the_powershell_goldens() {
                 width: 120,
                 style: ascii,
                 ..real_case
-            },
-        ),
-        (
-            "launch-120x30-hover-color",
-            Case {
-                state: &hover,
-                width: 120,
-                limits: &limits,
-                model_label: "default (Fable 5.1[1M])",
-                style: color,
-                ..base
             },
         ),
         (
@@ -220,6 +204,16 @@ fn frame_at(r: &Roster, s: &LaunchState, limits: &Limits, width: usize) -> Frame
     launch_frame(r, &inp)
 }
 
+/// A launch row: three cells of cursor column, then its label.
+fn row_starts(line: &str, label: &str) -> bool {
+    let rest: String = line.chars().skip(3).collect();
+    rest.strip_prefix(label).is_some_and(|r| r.starts_with([' ', '*']))
+}
+
+fn row_line(lines: &[String], label: &str) -> String {
+    lines.iter().find(|l| row_starts(l, label)).cloned().unwrap()
+}
+
 #[test]
 fn a_narrow_row_collapses_only_when_it_does_not_fit() {
     let r = four();
@@ -227,16 +221,12 @@ fn a_narrow_row_collapses_only_when_it_does_not_fit() {
     let s = r.new_state();
     for width in [50, 58, 60, 70, 80, 90, 99] {
         let f = frame_at(&r, &s, &limits, width);
-        let row = |name: &str| {
-            let hit = f.map.rows.iter().find(|h| h.name == name).unwrap();
-            f.lines[usize::try_from(hit.y).unwrap()].clone()
-        };
-        assert!(row("Mode").contains('●'), "{width}: a short row stays a radio list: {:#?}", f.lines);
+        let row = |label: &str| row_line(&f.lines, label);
+        assert!(row("mode").contains('●'), "{width}: a short row stays a radio list: {:#?}", f.lines);
         assert!(f.lines.iter().all(|l| display_width(l) < width), "{width}: {:#?}", f.lines);
     }
     let narrow = frame_at(&r, &s, &limits, 50);
-    let model = narrow.map.rows.iter().find(|h| h.name == "Model").unwrap();
-    assert!(narrow.lines[usize::try_from(model.y).unwrap()].contains('‹'), "{:#?}", narrow.lines);
+    assert!(row_line(&narrow.lines, "model").contains('‹'), "{:#?}", narrow.lines);
 }
 
 /// (local) The percent beside the account name is all that is left of the limits.
@@ -247,12 +237,12 @@ fn limits_show_only_as_the_percent_beside_the_account() {
     let s = r.new_state();
     for width in [50, 58, 60, 80, 100, 120] {
         let f = frame_at(&r, &s, &limits, width);
-        let account_y = usize::try_from(f.map.rows.iter().find(|h| h.name == "Account").unwrap().y).unwrap();
+        let account_y = f.lines.iter().position(|l| row_starts(l, "account")).unwrap();
         if width >= 80 {
             assert!(f.lines[account_y].contains("[work 41%]"), "{width}: {:?}", f.lines[account_y]);
         }
         assert!(
-            f.lines[account_y + 1].starts_with("   remote"),
+            f.lines[account_y + 1].starts_with("   action"),
             "{width}: {:?}",
             f.lines[account_y + 1]
         );
@@ -262,41 +252,6 @@ fn limits_show_only_as_the_percent_beside_the_account() {
         );
         assert!(!text.contains("7d") && !text.contains("min ago"), "{width}: {text}");
     }
-}
-
-#[test]
-fn row_map_points_at_the_drawn_lines() {
-    let r = four();
-    let limits = golden_limits();
-    let s = r.new_state();
-    let labels = DefaultLabels::new();
-    let v = VersionInfo::default();
-    let inp = LaunchFrameInput {
-        state: &s,
-        width: 100,
-        height: 30,
-        limits: &limits,
-        version: &v,
-        restored: None,
-        default_model_label: "default",
-        default_advisor_label: "default",
-        default_labels: &labels,
-        style: Style { color: false, ascii: true },
-    };
-    let f = launch_frame(&r, &inp);
-    for hit in &f.map.rows {
-        let line = f.lines.get(usize::try_from(hit.y).unwrap()).unwrap();
-        assert!(line.contains(r.rows[hit.index].label), "{} not on {line}", hit.name);
-        for c in &hit.cells {
-            let drawn: String = line
-                .chars()
-                .skip(usize::try_from(c.start).unwrap())
-                .take(usize::try_from(c.end - c.start + 1).unwrap())
-                .collect();
-            assert!(drawn.contains(&c.value) || hit.name == "Model", "{drawn} vs {}", c.value);
-        }
-    }
-    assert_eq!(f.map.footer.len(), 3, "enter, u, esc are clickable");
 }
 
 #[test]

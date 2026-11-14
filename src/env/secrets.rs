@@ -191,7 +191,16 @@ mod tests {
         s.put(&format!(r"{slug}\PAIR"), "pair-value");
         s.put(&format!(r"{slug}\PAIR_FILE"), "a-real-secret-not-a-path");
         s.put(&format!(r"{slug}\NOTES.md"), "not a secret");
-        super::super::win_fs::create_junction(&s.0.join(slug).join("org"), &s.0.join(r"org\acme")).unwrap();
+        // A junction, as the store lays the org tier out: `mklink /J` needs no elevation.
+        let made = std::process::Command::new("cmd")
+            .arg("/c")
+            .arg("mklink")
+            .arg("/J")
+            .arg(s.0.join(slug).join("org"))
+            .arg(s.0.join(r"org\acme"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
         s
     }
 

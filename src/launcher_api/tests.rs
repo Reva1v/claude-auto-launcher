@@ -24,7 +24,7 @@ fn accounts() -> Vec<Account> {
 }
 
 fn roster() -> Roster {
-    Roster::new(&accounts(), true, Some("main"))
+    Roster::new(&accounts(), Some("main"))
 }
 
 fn args(s: &str) -> Vec<String> {
@@ -225,7 +225,7 @@ fn values_take_the_rows_own_casing_because_set_profile_and_launch_args_compare_e
 }
 
 #[test]
-fn the_state_carries_the_request_and_the_remembered_remote() {
+fn the_state_carries_the_request_and_ignores_a_legacy_remote_key() {
     let prefs = parse_prefs(r#"{"Version":2,"Account":"main","Profiles":{"main":{"Remote":"off","Model":"haiku"}}}"#);
     let req = request();
     let state = resolve_run(&req, &roster(), &Limits::new(), &prefs).unwrap();
@@ -236,24 +236,6 @@ fn the_state_carries_the_request_and_the_remembered_remote() {
     assert_eq!(state.mode, "safe");
     assert_eq!(state.action, "new");
     assert_eq!(state.project, req.project);
-    assert_eq!(state.remote, "off", "the saved row, not a phone's opinion of it");
-}
-
-#[test]
-fn a_saved_remote_off_never_turns_the_bridge_off_for_a_phone_launch() {
-    assert!(
-        remote_wanted(true, "off", true),
-        "the phone reached this launcher through that bridge"
-    );
-    assert_eq!(
-        bridge_step(true, remote_wanted(true, "off", true), LaunchSource::Phone),
-        BridgeStep::Ensure
-    );
-    assert_eq!(
-        bridge_step(true, false, LaunchSource::Phone),
-        BridgeStep::Ensure,
-        "not even if the row said off"
-    );
 }
 
 #[test]
@@ -262,22 +244,6 @@ fn a_phone_launch_leaves_the_pc_choices_alone() {
     assert!(!saves_choice(false, true));
     assert!(saves_choice(false, false), "the screen remembers, as it always did");
     assert!(!saves_choice(true, false), "a preview changes nothing");
-}
-
-#[test]
-fn the_screen_keeps_its_own_remote_switch() {
-    assert!(!remote_wanted(true, "off", false));
-    assert!(remote_wanted(true, "on", false));
-    assert_eq!(bridge_step(true, false, LaunchSource::ScreenOrBare), BridgeStep::Stop);
-    assert_eq!(bridge_step(true, true, LaunchSource::ScreenOrBare), BridgeStep::Ensure);
-}
-
-#[test]
-fn a_launch_with_arguments_and_a_disabled_feature_leave_the_bridge_alone() {
-    assert_eq!(bridge_step(true, true, LaunchSource::WithArguments), BridgeStep::Leave);
-    assert_eq!(bridge_step(false, false, LaunchSource::ScreenOrBare), BridgeStep::Leave);
-    assert_eq!(bridge_step(false, false, LaunchSource::Phone), BridgeStep::Leave);
-    assert!(!remote_wanted(false, "on", true), "no remote feature: nothing to want");
 }
 
 struct Options {
@@ -305,7 +271,7 @@ impl Options {
 }
 
 #[test]
-fn the_rows_follow_the_screen_without_account_remote_and_the_project_action() {
+fn the_rows_follow_the_screen_without_account_and_the_project_action() {
     let v = Options::new().json();
     let names: Vec<&str> = v["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["action", "model", "effort", "advisor", "permission", "mode"]);
@@ -415,7 +381,7 @@ fn a_default_of_a_lacking_family_is_labelled_by_the_pin_the_launch_will_pass() {
 const SAVED: &str = r#"{"Version":2,"Account":"main","Profiles":{"main":{"Model":"fable","Effort":"medium","Advisor":"OFF","Remote":"off","Project":"C:\\p"}}}"#;
 
 #[test]
-fn prefs_are_the_rows_the_screen_would_restore_and_never_the_remote() {
+fn prefs_are_the_rows_the_screen_would_restore() {
     let mut o = Options::new();
     o.prefs = parse_prefs(SAVED);
     assert_eq!(
@@ -433,7 +399,7 @@ fn a_remembered_family_the_account_lost_goes_back_to_default_as_on_the_screen() 
 }
 
 #[test]
-fn a_profile_holding_only_the_remote_has_no_prefs_to_offer() {
+fn a_profile_holding_only_a_legacy_remote_key_has_no_prefs_to_offer() {
     let mut o = Options::new();
     o.prefs = parse_prefs(r#"{"Version":2,"Profiles":{"main":{"Remote":"off"}}}"#);
     assert_eq!(o.main_account()["prefs"], json!({}));

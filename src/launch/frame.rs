@@ -6,8 +6,7 @@ use regex::Regex;
 
 use super::{LaunchState, OptionText, Roster, RowName, is_hidden_row_value, visible_row_values};
 use crate::frame::{
-    self, CellSpan, Footer, FooterLight, Frame, Hint, MIN_HEIGHT, MIN_WIDTH, RadioSpec, RowHit, RowMap, Style, TWO_PANE_WIDTH,
-    measure_cell_spans, new_hint_footer, new_radio_row,
+    self, Footer, FooterLight, Frame, Hint, MIN_HEIGHT, MIN_WIDTH, RadioSpec, Style, TWO_PANE_WIDTH, new_hint_footer, new_radio_row,
 };
 use crate::layout::{display_width, new_box};
 use crate::theme::{self, Glyphs};
@@ -44,7 +43,6 @@ pub fn launch_frame(roster: &Roster, inp: &LaunchFrameInput<'_>) -> Frame {
     if inp.width < MIN_WIDTH || inp.height < MIN_HEIGHT {
         return Frame {
             lines: frame::too_small_frame(inp.width, inp.height, inp.style.ascii),
-            map: RowMap::default(),
         };
     }
     let g = theme::glyphs(inp.style.ascii);
@@ -77,7 +75,6 @@ pub fn launch_frame(roster: &Roster, inp: &LaunchFrameInput<'_>) -> Frame {
         available,
         default_labels: inp.default_labels,
     };
-    let hover_row = state.hover_row;
     let mark_of = |row: &super::RowDef| {
         if restored.iter().any(|r| r.eq_ignore_ascii_case(row.name.as_str())) {
             "*"
@@ -93,7 +90,7 @@ pub fn launch_frame(roster: &Roster, inp: &LaunchFrameInput<'_>) -> Frame {
             current
         }
     };
-    let radio_of = |row: &super::RowDef, prefix: &str, hover: &str| {
+    let radio_of = |row: &super::RowDef, prefix: &str| {
         let texts: Vec<String> = row.values.iter().map(|v| ctx.text(roster, row, v)).collect();
         let values = visible_row_values(roster, row, &ctx);
         let vtexts: Vec<String> = values
@@ -115,14 +112,12 @@ pub fn launch_frame(roster: &Roster, inp: &LaunchFrameInput<'_>) -> Frame {
                 texts: &vtexts,
                 label_width,
                 max_width: if wide { inner } else { 0 },
-                hover,
                 compact: false,
             },
             &g,
         )
     };
     let mut body: Vec<String> = Vec::new();
-    let mut hits: Vec<(usize, &'static str, usize, Vec<CellSpan>)> = Vec::new();
     for (i, row) in roster.rows.iter().enumerate() {
         let prefix = if state.row == i {
             format!(" {} ", g.cursor)
@@ -130,12 +125,10 @@ pub fn launch_frame(roster: &Roster, inp: &LaunchFrameInput<'_>) -> Frame {
             "   ".to_owned()
         };
         let label_part = pad_right(&format!("{}{}", row.label, mark_of(row)), label_width);
-        let hovered_here = i32::try_from(i).is_ok_and(|ii| ii == hover_row);
-        let (mut line, mut cells) = if row.name == RowName::Account {
-            account_strip(row, state, inp.limits, &prefix, &label_part, inner, &g, hovered_here)
+        let mut line = if row.name == RowName::Account {
+            account_strip(row, state, inp.limits, &prefix, &label_part, inner, &g)
         } else {
-            let radio = radio_of(row, &prefix, if hovered_here { &state.hover_value } else { "" });
-            (radio.text, radio.cells)
+            radio_of(row, &prefix).text
         };
         // (local) Only a row that does not fit collapses to `< value >`: the others stay readable.
         if display_width(&line) > inner {
@@ -145,9 +138,7 @@ pub fn launch_frame(roster: &Roster, inp: &LaunchFrameInput<'_>) -> Frame {
                 ctx.text(roster, row, shown_of(row)),
                 g.r_angle
             );
-            cells = Vec::new();
         }
-        hits.push((i, row.name.as_str(), body.len(), cells));
         body.push(line);
     }
 
@@ -155,19 +146,6 @@ pub fn launch_frame(roster: &Roster, inp: &LaunchFrameInput<'_>) -> Frame {
         new_box(&[header], box_width, "", &g, inp.style.ascii)
     } else {
         vec![format!(" {header}")]
-    };
-    let offset = head.len() + 1;
-    let mut map = RowMap {
-        rows: hits
-            .into_iter()
-            .map(|(index, name, y, cells)| RowHit {
-                index,
-                name: name.to_owned(),
-                y: i32::try_from(offset + y).unwrap_or(0),
-                cells,
-            })
-            .collect(),
-        ..RowMap::default()
     };
     let mut lines = head;
     lines.push(String::new());
@@ -183,16 +161,12 @@ pub fn launch_frame(roster: &Roster, inp: &LaunchFrameInput<'_>) -> Frame {
         lines.push(format!("  * restored ({when}), ctrl+r resets"));
     }
     let footer = launch_footer(&g, fw, inp.style.color);
-    let light = FooterLight {
-        hover: frame::footer_hover(&footer, state.hover),
-        selected: Vec::new(),
-    };
     let painter = |l: &str, enabled: bool| add_launch_color(l, enabled, &g, roster);
-    let lines = frame::complete_frame(&lines, &footer, fw, inp.style, &painter, &light, &mut map);
-    Frame { lines, map }
+    let lines = frame::complete_frame(&lines, &footer, fw, inp.style, &painter, &FooterLight::default());
+    Frame { lines }
 }
 
-/// The footer: arrows are not clickable ("w/s" names two directions), every single action is.
+/// The footer: arrows are no button ("w/s" names two directions), every single action is one.
 pub fn launch_footer(g: &Glyphs, width: usize, color: bool) -> Footer {
     new_hint_footer(
         &[
@@ -208,10 +182,6 @@ pub fn launch_footer(g: &Glyphs, width: usize, color: bool) -> Footer {
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the strip reads the row, the state and the geometry together"
-)]
 fn account_strip(
     row: &super::RowDef,
     state: &LaunchState,
@@ -220,8 +190,7 @@ fn account_strip(
     label_part: &str,
     inner: usize,
     g: &Glyphs,
-    hovered_here: bool,
-) -> (String, Vec<CellSpan>) {
+) -> String {
     let joiner = format!(" {} ", g.hint_sep);
     let mut cells: Vec<String> = Vec::new();
     for with_percent in [true, false] {
@@ -244,27 +213,14 @@ fn account_strip(
             break;
         }
     }
-    let draw: Vec<String> = cells
-        .iter()
-        .zip(&row.values)
-        .map(|(c, v)| {
-            if hovered_here && v.eq_ignore_ascii_case(&state.hover_value) {
-                theme::add_hover_span(c)
-            } else {
-                c.clone()
-            }
-        })
-        .collect();
-    let line = format!("{prefix}{label_part}{}", draw.join(&joiner));
-    let spans = measure_cell_spans(&cells, &joiner, display_width(&format!("{prefix}{label_part}")), &row.values);
-    (line, spans)
+    format!("{prefix}{label_part}{}", cells.join(&joiner))
 }
 
 static SGR_ROW_LABEL: LazyLock<Regex> = LazyLock::new(|| theme::re(r"^.{3}account[\*\s]"));
-static COMPACT_PREFIX: LazyLock<Regex> = LazyLock::new(|| theme::re("^.{3}[a-z]+\\*? +(?:[^\\s\\[\\]]+ )*\u{4}?$"));
+static COMPACT_PREFIX: LazyLock<Regex> = LazyLock::new(|| theme::re("^.{3}[a-z]+\\*? +(?:[^\\s\\[\\]]+ )*$"));
 static BRACKET: LazyLock<Regex> = LazyLock::new(|| theme::re(r"\[([^\[\]]+)\]"));
 static PERCENT: LazyLock<Regex> = LazyLock::new(|| theme::re(r"(\d+)%"));
-static ROW_WORDS: LazyLock<Regex> = LazyLock::new(|| theme::re(r"\b(account|action|model|effort|advisor|permission|remote|mode)\b"));
+static ROW_WORDS: LazyLock<Regex> = LazyLock::new(|| theme::re(r"\b(account|action|model|effort|advisor|permission|mode)\b"));
 static AGE: LazyLock<Regex> = LazyLock::new(|| theme::re(r"(\d+ (?:min|h|d) ago|just now)"));
 
 /// The selected cell's bracket `[...]` with at most one nested pair, starting at `open`

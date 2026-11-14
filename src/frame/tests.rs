@@ -21,7 +21,7 @@ fn footer_plain_text_and_spans() {
     );
     let u = l.spans.iter().find(|s| s.ch == Some('u')).unwrap();
     assert_eq!(l.text.chars().skip(u.key_start).take(3).collect::<String>(), "[u]");
-    assert_eq!(l.spans.first().map(|s| s.start), Some(-1), "arrows are not clickable");
+    assert_eq!(l.spans.first().map(|s| s.start), Some(-1), "arrows are not buttons");
 }
 
 fn project_hints() -> Vec<Hint> {
@@ -83,8 +83,7 @@ fn hint_color_strips_back_to_plain() {
     let f = new_hint_footer(&launch_hints(), &glyphs(false), 0, false);
     let l = f.lines.first().unwrap();
     let light = FooterLight {
-        hover: footer_hover(&f, 1),
-        selected: Vec::new(),
+        selected: vec![(String::new(), Some('u'))],
     };
     let painted = add_hint_color(&l.text, &l.spans, true, &light);
     assert_eq!(theme::remove_ansi_color(&painted), l.text);
@@ -97,18 +96,16 @@ fn radio_row_full_compact_and_unreadable() {
     let vals: Vec<String> = ["on", "off"].map(String::from).to_vec();
     let spec = RadioSpec {
         prefix: "   ",
-        label: "remote",
+        label: "advisor",
         values: &vals,
         current: "on",
         texts: &vals,
         label_width: 12,
         max_width: 0,
-        hover: "",
         compact: false,
     };
     let r = new_radio_row(&spec, &g);
-    assert_eq!(r.text, "   remote      * [on] - off");
-    assert_eq!(r.cells.first().map(|c| (c.start, c.end)), Some((15, 20)));
+    assert_eq!(r.text, "   advisor     * [on] - off");
     let c = new_radio_row(
         &RadioSpec {
             compact: true,
@@ -116,7 +113,7 @@ fn radio_row_full_compact_and_unreadable() {
         },
         &g,
     );
-    assert_eq!(c.text, "   remote      [on] off");
+    assert_eq!(c.text, "   advisor     [on] off");
     let spaced: Vec<String> = ["stop server", "on"].map(String::from).to_vec();
     let u = new_radio_row(
         &RadioSpec {

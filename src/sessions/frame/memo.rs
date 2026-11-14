@@ -1,33 +1,17 @@
-//! The frame memo (`Get-MemoFrame`): the last frame built, repainted only where a hover moved.
+//! The frame memo (`Get-MemoFrame`): the last frame built, reused while nothing it shows changed.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::PickerView;
-use crate::frame::{Footer, FooterLight, Frame, RowMap, add_hint_color, footer_hover, format_body_line};
-use crate::list::{add_hover_span_at, add_picker_color};
+use crate::frame::Frame;
+use crate::list::add_picker_color;
 use crate::theme::Glyphs;
 
-/// Where a hover band goes on one memoised row: line, first character, length.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Band {
-    pub(super) y: usize,
-    pub(super) start: usize,
-    pub(super) len: usize,
-}
-
-/// The last frame built, for the hover-only repaint (`Get-MemoFrame`).
+/// The last frame built and the key of what it shows.
 #[derive(Debug, Clone, Default)]
 pub struct Memo {
     pub(super) key: u64,
-    pub(super) unpainted: Vec<String>,
-    pub(super) painted: Vec<String>,
-    pub(super) hover_row: i32,
-    pub(super) hover: i32,
-    pub(super) rows: Vec<(i32, Band)>,
-    pub(super) footer: Option<Footer>,
-    pub(super) footer_index: usize,
-    pub(super) width: usize,
-    pub(super) map: RowMap,
+    pub(super) lines: Vec<String>,
 }
 
 pub(super) fn memo_key(v: &PickerView<'_>) -> u64 {
@@ -55,43 +39,8 @@ pub(super) fn painter(g: Glyphs) -> impl Fn(&str, bool) -> String {
 }
 
 impl Memo {
-    /// The memoised frame repainted for a new hover, or `None` to rebuild.
-    pub(super) fn hit(&mut self, key: u64, v: &PickerView<'_>, g: Glyphs) -> Option<Frame> {
-        if self.key != key || self.painted.is_empty() {
-            return None;
-        }
-        let paint = painter(g);
-        let mut painted = self.painted.clone();
-        if self.hover_row != v.hover_row {
-            for idx in [self.hover_row, v.hover_row] {
-                let Some((_, b)) = self.rows.iter().find(|(r, _)| *r == idx) else {
-                    continue;
-                };
-                let mut line = self.unpainted.get(b.y)?.clone();
-                if idx == v.hover_row {
-                    line = add_hover_span_at(&line, b.start, b.len)?;
-                }
-                *painted.get_mut(b.y)? = format_body_line(&line, self.width, v.style, &paint);
-            }
-        }
-        if self.hover != v.hover
-            && let Some(footer) = &self.footer
-        {
-            let light = FooterLight {
-                hover: footer_hover(footer, v.hover),
-                selected: Vec::new(),
-            };
-            for (f, fl) in footer.lines.iter().enumerate() {
-                let y = self.footer_index + f;
-                *painted.get_mut(y)? = add_hint_color(self.unpainted.get(y)?, &fl.spans, v.style.color, &light);
-            }
-        }
-        self.painted.clone_from(&painted);
-        self.hover_row = v.hover_row;
-        self.hover = v.hover;
-        Some(Frame {
-            lines: painted,
-            map: self.map.clone(),
-        })
+    /// The memoised frame when nothing it shows changed, or `None` to rebuild.
+    pub(super) fn hit(&self, key: u64) -> Option<Frame> {
+        (self.key == key && !self.lines.is_empty()).then(|| Frame { lines: self.lines.clone() })
     }
 }

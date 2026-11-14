@@ -1,14 +1,13 @@
-//! `Invoke-ScreenLoop`: draw, wait, resize, the mouse (hover paints only, click, double-click
-//! guard, wheel, footer buttons), the arrows and WASD, Enter/Escape/Tab/hotkeys, and the log
-//! records, written once. A screen is a `Screen` implementation around it.
+//! `Invoke-ScreenLoop`: draw, wait, resize, the arrows and WASD, Enter/Escape/Tab/hotkeys, and
+//! the log records, written once. A screen is a `Screen` implementation around it.
 
 use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
-use super::{Activation, Hit, Term, UiStop, hit_at};
-use crate::frame::{Frame, RowMap};
-use crate::input::{Event, KeyPress, MouseEvent, is_hotkey, synthetic_key, vk};
+use super::{Term, UiStop};
+use crate::frame::Frame;
+use crate::input::{Event, KeyPress, is_hotkey, vk};
 use crate::timing::{SpanId, Timings, view};
 
 /// What a handler asks the loop to do next.
@@ -19,29 +18,17 @@ pub enum Flow<R> {
     Done(Option<R>),
 }
 
-/// The loop's own state every screen carries: the cursor and the three hover fields.
+/// The loop's own state every screen carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cursor {
     pub index: i32,
-    /// Footer button under the mouse (-1 none).
-    pub hover: i32,
-    /// List or launch row under the mouse (-1 none).
-    pub hover_row: i32,
-    /// Option value under the mouse ('' none).
-    pub hover_value: String,
     /// A filter box owns every key while typing.
     pub typing: bool,
 }
 
 impl Cursor {
     pub fn at(index: i32) -> Self {
-        Self {
-            index,
-            hover: -1,
-            hover_row: -1,
-            hover_value: String::new(),
-            typing: false,
-        }
+        Self { index, typing: false }
     }
 }
 
@@ -53,7 +40,7 @@ pub trait Screen {
     /// The `screen` name in the log records.
     fn name(&self) -> &'static str;
     fn cursor(&mut self) -> &mut Cursor;
-    /// Draws at the given size; the row map comes from the same build that drew the rows.
+    /// Draws at the given size.
     fn draw(&mut self, size: (usize, usize)) -> Frame;
     /// Runs once before the first draw and before every iteration.
     fn before(&mut self) {}
@@ -103,18 +90,6 @@ pub trait Screen {
     fn type_key(&mut self, _key: &KeyPress) -> bool {
         false
     }
-    /// `true` when handled; `false` moves the index by the delta.
-    fn wheel(&mut self, _delta: i32) -> bool {
-        false
-    }
-    /// A click that is not an activation (selects).
-    fn click(&mut self, _hit: &Hit) -> Flow<Self::Output> {
-        Flow::Continue
-    }
-    /// A click on the row already under the cursor of a LIST screen; `None` = no handler.
-    fn activate(&mut self, _hit: &Hit) -> Option<Flow<Self::Output>> {
-        None
-    }
     /// Extra fields on every record of this screen.
     fn log_fields(&self) -> Map<String, Value> {
         Map::new()
@@ -123,13 +98,6 @@ pub trait Screen {
     fn silent(&self) -> bool {
         false
     }
-}
-
-/// Two records of one gesture land within a few ms; 500 ms is far under any human second click.
-const TWIN_MS: u64 = 500;
-
-fn is_twin(now: Option<u64>, at: Option<u64>) -> bool {
-    matches!((now, at), (Some(n), Some(a)) if n >= a && n - a < TWIN_MS)
 }
 
 fn log<S: Screen + ?Sized>(term: &dyn Term, screen: &S, stage: &str, mut data: Map<String, Value>) {
@@ -165,34 +133,6 @@ fn log_screen<S: Screen>(term: &dyn Term, screen: &mut S, phase: &str, entered: 
     log(term, screen, "screen", d);
 }
 
-/// The twin guards of one screen run.
-#[derive(Debug, Default)]
-struct Guards {
-    acted: bool,
-    acted_row: i32,
-    acted_at: Option<u64>,
-    footer_y: i32,
-    footer_index: i32,
-    footer_at: Option<u64>,
-    /// An activation is fresh: the next ready point marks whether its twin already waits.
-    settle: bool,
-}
-
-impl Guards {
-    fn disarm(&mut self) {
-        self.acted = false;
-        self.footer_y = -1;
-        self.footer_index = -1;
-        self.footer_at = None;
-    }
-}
-
-enum MouseStep<R> {
-    Redraw(bool),
-    Key(KeyPress),
-    End(Option<R>),
-}
-
 fn finish<S: Screen>(term: &dyn Term, screen: &mut S, entered: Instant, r: Option<S::Output>) -> Option<S::Output> {
     log_screen(term, screen, "leave", entered);
     r
@@ -226,14 +166,6 @@ fn run_loop<S: Screen>(
     screen.before();
     log_screen(term, screen, "enter", entered);
     let mut need_draw = true;
-    let mut map: Option<RowMap> = None;
-    let mut g = Guards {
-        acted_row: -1,
-        footer_y: -1,
-        footer_index: -1,
-        settle: true,
-        ..Guards::default()
-    };
     let mut size = term.size();
     loop {
         screen.before();
@@ -241,7 +173,6 @@ fn run_loop<S: Screen>(
             size = term.size();
             let f = screen.draw(view::body_size(tm, size));
             term.paint(&view::with_footer(tm, f.lines, screen.name(), size));
-            map = Some(f.map);
             if let Some(p) = first_paint.take() {
                 tm.end(p);
             }
@@ -250,16 +181,6 @@ fn run_loop<S: Screen>(
             }
         }
         need_draw = true;
-        // The twin test runs at the ready point, not at read time: a press already waiting once a
-        // fresh activation's handler and frame are done is its twin, however slow they were.
-        // Only a press arms or keeps the mark: psmux motion would keep it alive forever.
-        if term.last_activation().is_some() {
-            let press = term.press_pending();
-            if let Some(a) = term.last_activation().as_mut() {
-                a.queued = press && (g.settle || a.queued);
-            }
-        }
-        g.settle = false;
         let ev = term.wait(size)?;
         let key = match ev {
             Event::Resize => continue,
@@ -268,120 +189,15 @@ fn run_loop<S: Screen>(
                 continue;
             }
             Event::Key(k) => {
-                // A key is a gesture of its own and disarms every twin guard.
-                g.disarm();
-                *term.last_activation() = None;
                 if tm.is_on() {
                     *key_span = Some(tm.begin(&["key", screen.name()]));
                 }
                 k
             }
-            Event::Mouse(m) => match mouse(screen, term, &m, map.as_ref(), &mut g) {
-                MouseStep::Redraw(d) => {
-                    need_draw = d;
-                    continue;
-                }
-                MouseStep::End(r) => return Ok(finish(term, screen, entered, r)),
-                MouseStep::Key(k) => k,
-            },
         };
         if let Flow::Done(r) = handle_key(screen, term, &key) {
             return Ok(finish(term, screen, entered, r));
         }
-    }
-}
-
-fn mouse<S: Screen>(screen: &mut S, term: &mut dyn Term, m: &MouseEvent, map: Option<&RowMap>, g: &mut Guards) -> MouseStep<S::Output> {
-    let top = term.window_top();
-    if m.wheel_up() || m.wheel_down() {
-        let delta = if m.wheel_up() { -1 } else { 1 };
-        if !screen.wheel(delta)
-            && let Some(n) = screen.rows().filter(|n| *n > 0)
-        {
-            let c = screen.cursor();
-            c.index = (c.index + delta).clamp(0, n - 1);
-        }
-        return MouseStep::Redraw(true);
-    }
-    let hit = hit_at(map, m.x, m.y, top);
-    if m.is_move {
-        // A move PAINTS, never selects.
-        let btn = if let Hit::Footer { index, .. } = &hit {
-            i32::try_from(*index).unwrap_or(-1)
-        } else {
-            -1
-        };
-        let (row, val) = match &hit {
-            Hit::ListRow(r) => (*r, String::new()),
-            Hit::Cell { row, value, .. } => (i32::try_from(*row).unwrap_or(-1), value.clone()),
-            Hit::Action { value } => (-1, value.clone().unwrap_or_default()),
-            Hit::None | Hit::Footer { .. } | Hit::LaunchRow { .. } => (-1, String::new()),
-        };
-        let c = screen.cursor();
-        let changed = btn != c.hover || row != c.hover_row || val != c.hover_value;
-        c.hover = btn;
-        c.hover_row = row;
-        c.hover_value = val;
-        // Last move wins: a queued event will draw the frame this one would have.
-        return MouseStep::Redraw(changed && !term.input_pending());
-    }
-    if !m.left {
-        return MouseStep::Redraw(true);
-    }
-    let now = term.record_time();
-    if let Some(last) = term.last_activation().take()
-        && m.x == last.x
-        && m.y == last.y
-        && (m.is_double_click || last.queued || is_twin(now, last.at))
-    {
-        *term.last_activation() = Some(last);
-        return MouseStep::Redraw(false);
-    }
-    if let Hit::Footer { span, index } = &hit {
-        let idx = i32::try_from(*index).unwrap_or(-1);
-        if m.is_double_click || (m.y == g.footer_y && idx == g.footer_index && is_twin(now, g.footer_at)) {
-            return MouseStep::Redraw(false);
-        }
-        g.footer_y = m.y;
-        g.footer_index = idx;
-        g.footer_at = now;
-        g.acted = false;
-        return MouseStep::Key(synthetic_key(&span.key, span.ch));
-    }
-    let index = screen.cursor().index;
-    if let Hit::ListRow(r) = hit
-        && r == index
-    {
-        if g.acted && r == g.acted_row && (m.is_double_click || is_twin(now, g.acted_at)) {
-            return MouseStep::Redraw(false);
-        }
-        *term.last_activation() = Some(Activation {
-            x: m.x,
-            y: m.y,
-            at: now,
-            queued: false,
-        });
-        g.settle = true;
-        if let Some(flow) = screen.activate(&hit) {
-            g.acted = true;
-            g.acted_row = r;
-            g.acted_at = now;
-            log_key(term, screen, "click", &[("button", json!("row"))]);
-            if let Flow::Done(res) = flow {
-                return MouseStep::End(res);
-            }
-            return MouseStep::Redraw(true);
-        }
-        *term.last_activation() = None;
-    }
-    if hit == Hit::None {
-        g.acted = false;
-        return MouseStep::Redraw(true);
-    }
-    g.acted = false;
-    match screen.click(&hit) {
-        Flow::Done(res) => MouseStep::End(res),
-        Flow::Continue => MouseStep::Redraw(true),
     }
 }
 

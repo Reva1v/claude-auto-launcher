@@ -68,13 +68,12 @@ fn save_keeps_other_profiles_and_previous_answer_for_default() {
     let r = four();
     let prev =
         parse_prefs(r#"{"Version":2,"Account":"work","Profiles":{"work":{"Model":"fable","Effort":"default"},"low":{"Model":"haiku"}}}"#);
-    let mut s = r.new_state();
-    s.remote = "off".into();
+    let s = r.new_state();
     let d = build_prefs_data(&prev, &s, 5, &r);
     assert_eq!(d["Profiles"]["low"]["Model"], "haiku");
     assert_eq!(d["Profiles"]["work"]["Model"], "fable", "default says nothing");
     assert!(d["Profiles"]["work"].get("Effort").is_none(), "a literal default is dropped");
-    assert_eq!(d["Profiles"]["work"]["Remote"], "off");
+    assert!(d["Profiles"]["work"].get("Remote").is_none(), "the remote row is gone");
     assert_eq!(d["Account"], "work");
 }
 
@@ -228,6 +227,5 @@ fn remembered_rows_of_one_account_load_without_touching_the_remembered_account()
     let s = account_state(&prefs, "personal", &r);
     assert_eq!(s.account, "personal");
     assert_eq!(s.model, "fable", "in the row's own casing");
-    assert_eq!(s.remote, "off");
     assert_eq!(account_state(&prefs, "low", &r).model, "default");
 }

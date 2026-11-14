@@ -4,7 +4,7 @@
 // rows, enter, the project screen, then claude.
 // Writes: hero-light.svg, hero-dark.svg, feature-accounts-light.svg, feature-accounts-dark.svg,
 // feature-rows-light.svg, feature-rows-dark.svg, feature-projects-light.svg, feature-projects-dark.svg,
-// feature-safe-light.svg, feature-safe-dark.svg, feature-sharing-light.svg, feature-sharing-dark.svg,
+// feature-safe-light.svg, feature-safe-dark.svg,
 // feature-secrets-light.svg, feature-secrets-dark.svg, feature-hooks-light.svg, feature-hooks-dark.svg,
 // feature-keys-light.svg, feature-keys-dark.svg.
 import { writeFileSync } from 'node:fs';
@@ -98,7 +98,6 @@ const glyphs = {
   rows: (c) => `<path d="M24 32 H72 M24 48 H72 M24 64 H72" stroke="${c}" stroke-width="3" stroke-linecap="round"/><circle cx="56" cy="32" r="6" fill="${c}"/><circle cx="36" cy="48" r="6" fill="${c}"/><circle cx="62" cy="64" r="6" fill="${c}"/>`,
   projects: (c) => `<path d="M22 34 a4 4 0 0 1 4 -4 h14 l6 6 h24 a4 4 0 0 1 4 4 v24 a4 4 0 0 1 -4 4 H26 a4 4 0 0 1 -4 -4 Z" fill="none" stroke="${c}" stroke-width="3" stroke-linejoin="round"/><path d="M34 54 h28 M34 46 h18" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`,
   safe: (c) => `<path d="M48 22 L70 30 V48 C70 62 60 70 48 75 C36 70 26 62 26 48 V30 Z" fill="none" stroke="${c}" stroke-width="3" stroke-linejoin="round"/><path d="M38 49 L45 56 L59 41" fill="none" stroke="${c}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>`,
-  sharing: (c) => `<circle cx="30" cy="48" r="8" fill="none" stroke="${c}" stroke-width="3"/><circle cx="66" cy="30" r="8" fill="none" stroke="${c}" stroke-width="3"/><circle cx="66" cy="66" r="8" fill="none" stroke="${c}" stroke-width="3"/><path d="M37 44 L59 34 M37 52 L59 62" stroke="${c}" stroke-width="3"/>`,
   secrets: (c) => `<circle cx="36" cy="48" r="12" fill="none" stroke="${c}" stroke-width="3"/><circle cx="36" cy="48" r="3.5" fill="${c}"/><path d="M48 48 H74 M66 48 V58 M74 48 V56" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`,
   hooks: (c) => `<path d="M52 20 L32 52 H48 L44 76 L66 42 H50 Z" fill="none" stroke="${c}" stroke-width="3" stroke-linejoin="round"/>`,
   keys: (c) => `<rect x="18" y="32" width="60" height="34" rx="5" fill="none" stroke="${c}" stroke-width="3"/><path d="M28 42 h2 M38 42 h2 M48 42 h2 M58 42 h2 M66 42 h2 M28 50 h2 M38 50 h2 M48 50 h2 M58 50 h2 M66 50 h2 M34 58 H62" stroke="${c}" stroke-width="3.5" stroke-linecap="round"/>`,

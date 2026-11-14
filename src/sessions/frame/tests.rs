@@ -37,8 +37,6 @@ fn view<'a>(s: &'a [&'a Session], index: usize, w: usize, h: usize) -> PickerVie
         },
         scope: PickerScope::None,
         project_name: "",
-        hover: -1,
-        hover_row: -1,
     }
 }
 
@@ -68,8 +66,6 @@ fn wide_frames_match_the_powershell_goldens() {
     let colour = PickerView {
         scope: PickerScope::Project,
         project_name: "alpha",
-        hover_row: 1,
-        hover: 1,
         style: Style { color: true, ascii: false },
         ..view(&s, 2, 120, 30)
     };
@@ -80,7 +76,7 @@ fn wide_frames_match_the_powershell_goldens() {
 }
 
 #[test]
-fn memo_repaint_equals_a_rebuild() {
+fn memo_reuses_an_unchanged_frame_and_rebuilds_on_any_change() {
     let owned = golden_sessions();
     let s: Vec<&Session> = owned.iter().collect();
     for (w, h, ascii) in [(120, 30, false), (80, 30, true), (80, 24, false), (198, 24, true)] {
@@ -89,20 +85,16 @@ fn memo_repaint_equals_a_rebuild() {
             ..view(&s, 1, w, h)
         };
         let mut memo = Memo::default();
-        picker_frame(&base, &mut memo);
-        for (hr, hv) in [(2, -1), (0, 2), (-1, -1), (4, 0)] {
-            let v = PickerView {
-                hover_row: hr,
-                hover: hv,
-                ..base.clone()
-            };
-            let key = memo_key(&v);
-            assert_eq!(memo.key, key, "the hover is not part of the key");
-            let repainted = picker_frame(&v, &mut memo);
-            let rebuilt = picker_frame(&v, &mut Memo::default());
-            assert_eq!(repainted, rebuilt, "{w}x{h} hover {hr}/{hv}");
-        }
+        let first = picker_frame(&base, &mut memo);
+        assert_eq!(memo.key, memo_key(&base));
+        assert_eq!(picker_frame(&base, &mut memo), first, "{w}x{h}: the same view reuses the frame");
+        let moved = PickerView { index: 2, ..base.clone() };
+        assert_ne!(memo_key(&moved), memo.key, "the cursor is part of the key");
+        let after = picker_frame(&moved, &mut memo);
+        assert_eq!(after, picker_frame(&moved, &mut Memo::default()), "{w}x{h}: a change rebuilds");
+        assert_ne!(after, first);
     }
+    assert!(Memo::default().hit(0).is_none(), "an empty memo never answers");
 }
 
 #[test]
@@ -134,38 +126,19 @@ fn every_size_fits_with_its_headroom_row() {
                     "{w}x{h}: a line past column {w}"
                 );
                 assert!(f.lines[0].contains("sessions"), "{w}x{h}: a real render, not the stub");
-                if w < 100 {
-                    let list = f.map.list.unwrap_or_default();
+                if w < 100 && scope == PickerScope::None {
+                    // Every row names its own project; the preview only repeats the selected one.
+                    let rows = (0..40)
+                        .filter(|i| f.lines.iter().any(|l| l.contains(&format!("project-{i}  "))))
+                        .count();
+                    let footer_lines = f.lines.len() - 1 - f.lines.iter().rposition(|l| l.contains('\u{2570}') || l.contains('+')).unwrap();
                     let preview = if h < 30 { 2 } else { 6 };
-                    let want = h - 3 - f.map.footer_lines - preview;
-                    assert_eq!(
-                        usize::try_from(list.row_count).unwrap(),
-                        want,
-                        "{w}x{h}: the list takes what the preview gave up"
-                    );
+                    let want = h - 3 - footer_lines - preview;
+                    assert_eq!(rows, want, "{w}x{h}: the list takes what the preview gave up");
                 }
             }
         }
     }
-}
-
-#[test]
-fn a_band_that_does_not_fit_rebuilds() {
-    let mut memo = Memo {
-        key: 7,
-        unpainted: vec!["ab".into()],
-        painted: vec!["ab".into()],
-        hover_row: -1,
-        rows: vec![(0, Band { y: 0, start: 1, len: 5 })],
-        ..Memo::default()
-    };
-    let owned = golden_sessions();
-    let s: Vec<&Session> = owned.iter().collect();
-    let v = PickerView {
-        hover_row: 0,
-        ..view(&s, 0, 100, 30)
-    };
-    assert!(memo.hit(7, &v, glyphs(false)).is_none());
 }
 
 #[test]
@@ -178,8 +151,11 @@ fn narrow_layout_preview_shrinks_below_thirty_rows() {
     assert!(tall.lines.iter().all(|l| crate::layout::display_width(l) <= 79));
     assert!(short.lines.len() <= 24 && tall.lines.len() <= 30);
     assert!(short.lines.iter().any(|l| l.contains("3 msgs")));
-    let map = tall.map.list.unwrap();
-    assert_eq!((map.first_row_y, map.start), (1, 0));
+    assert!(
+        tall.lines[1].contains(glyphs(false).cursor),
+        "the list opens on the first row: {}",
+        tall.lines[1]
+    );
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! Input events and their pure decoding (`Input.ps1`): keys, console mouse records, VT mouse
-//! reports (SGR and X10), VT cursor keys, and hotkeys on any keyboard layout.
+//! Input events and their pure decoding (`Input.ps1`): keys, VT cursor keys, and hotkeys on any
+//! keyboard layout.
 
 pub mod console;
 
@@ -60,36 +60,10 @@ impl KeyPress {
     }
 }
 
-/// A mouse event in 0-based buffer coordinates, from a console record or a VT report alike.
-#[expect(clippy::struct_excessive_bools, reason = "the record's own flags")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct MouseEvent {
-    pub x: i32,
-    pub y: i32,
-    pub buttons: u32,
-    pub left: bool,
-    pub right: bool,
-    pub is_move: bool,
-    pub is_double_click: bool,
-    /// Only the SIGN is meaningful: Windows Terminal reports +-128, not +-120.
-    pub wheel: i32,
-}
-
-impl MouseEvent {
-    pub fn wheel_up(&self) -> bool {
-        self.wheel > 0
-    }
-
-    pub fn wheel_down(&self) -> bool {
-        self.wheel < 0
-    }
-}
-
 /// What the screen loop consumes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Key(KeyPress),
-    Mouse(MouseEvent),
     Resize,
 }
 
@@ -169,23 +143,14 @@ pub fn scripted_key(entry: &str) -> Option<KeyPress> {
     }
 }
 
-/// `New-SyntheticKey`: what a footer click stands in for.
-pub fn synthetic_key(key: &str, ch: Option<char>) -> KeyPress {
-    KeyPress {
-        ch: ch.unwrap_or('\0'),
-        vk: if key.is_empty() { 0 } else { parse_key_name(key).unwrap_or(0) },
-        ..KeyPress::default()
-    }
-}
-
 pub const SHIFT_PRESSED: u32 = 0x0010;
 pub const CAPSLOCK_ON: u32 = 0x0080;
 const ALT_PRESSED: u32 = 0x0001 | 0x0002;
 const CTRL_PRESSED: u32 = 0x0004 | 0x0008;
 
 /// `ConvertTo-ClaudeInputEvent` for a `KEY_EVENT` record: key-ups and bare modifiers are nothing.
-/// A char-only record (vk 0) of a control key gets that key's vk: psmux writes a key that shares
-/// one input batch with SGR mouse text that way, and the screens match Enter, Tab, Esc by vk.
+/// A char-only record (vk 0) of a control key gets that key's vk: psmux writes keys that way, and
+/// the screens match Enter, Tab, Esc by vk.
 pub fn key_from_record(down: bool, code: u16, unicode: u16, control_state: u32) -> Option<KeyPress> {
     if !down || matches!(code, vk::SHIFT | vk::CONTROL | vk::MENU) {
         return None;
@@ -207,68 +172,16 @@ pub fn key_from_record(down: bool, code: u16, unicode: u16, control_state: u32) 
     })
 }
 
-const MOUSE_MOVED: u32 = 0x1;
-const DOUBLE_CLICK: u32 = 0x2;
-const MOUSE_WHEELED: u32 = 0x4;
-const MOUSE_HWHEELED: u32 = 0x8;
-
-/// `ConvertTo-ClaudeInputEvent` for a `MOUSE_EVENT` record. The wheel amount is a SIGNED 16-bit
-/// value in the high word of the button state.
-pub fn mouse_from_record(x: i32, y: i32, buttons: u32, flags: u32) -> MouseEvent {
-    let wheel = if flags & (MOUSE_WHEELED | MOUSE_HWHEELED) != 0 {
-        let high = u16::try_from(buttons >> 16).unwrap_or_default();
-        i32::from(high.cast_signed())
-    } else {
-        0
-    };
-    MouseEvent {
-        x,
-        y,
-        buttons,
-        left: buttons & 0x1 != 0,
-        right: buttons & 0x2 != 0,
-        is_move: flags & MOUSE_MOVED != 0,
-        is_double_click: flags & DOUBLE_CLICK != 0,
-        wheel,
-    }
-}
-
-/// `ConvertFrom-ClaudeMouseReport`: the protocol's button byte (low bits button, 32 motion, 64
-/// wheel) and 1-based coordinates, to the same shape a console record decodes to.
-pub fn mouse_from_report(button: u32, x: i32, y: i32, released: bool) -> MouseEvent {
-    let wheel = if button & 64 != 0 {
-        if button & 1 != 0 { -1 } else { 1 }
-    } else {
-        0
-    };
-    let low = button & 3;
-    let down = !released && wheel == 0;
-    MouseEvent {
-        x: x - 1,
-        y: y - 1,
-        buttons: button,
-        left: down && low == 0,
-        right: down && low == 2,
-        is_move: button & 32 != 0,
-        is_double_click: false,
-        wheel,
-    }
-}
-
 /// What one escape sequence turned out to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VtOutcome {
-    Mouse(MouseEvent),
     Key(KeyPress),
     Swallow,
 }
 
-/// How long an ESC waits for the `[` or `O` of a sequence before it is a real Escape. While mouse
-/// reports arrive as text, a report split across two writes must not turn into Escape, so the
-/// wait there is longer, still under what a person notices on an Esc press.
-pub const fn esc_wait_ms(text_mouse: bool) -> u64 {
-    if text_mouse { 40 } else { 5 }
-}
+/// How long an ESC waits for the `[` or `O` of a sequence before it is a real Escape.
+pub const ESC_WAIT_MS: u64 = 5;
+const _: () = assert!(ESC_WAIT_MS < 50, "an Esc press must not feel late");
 
 /// The key-down chars after an ESC: the console queue, or a scripted timeline in tests.
 pub trait EscSource {
@@ -276,15 +189,13 @@ pub trait EscSource {
     fn peek_down(&mut self, timeout_ms: u64) -> Option<u16>;
     /// Takes the next key-down char within `timeout_ms`.
     fn take_down(&mut self, timeout_ms: u32) -> Option<u16>;
-    /// A mouse report arrived as text.
-    fn mouse_report(&mut self);
 }
 
 /// What followed an ESC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterEsc {
     Sequence(VtOutcome),
-    /// No key-down within the wait: a real Escape, or a report whose tail came later still.
+    /// No key-down within the wait: a real Escape.
     Alone,
     /// Another key came first: a real Escape.
     Followed,
@@ -304,12 +215,6 @@ pub fn after_esc(src: &mut impl EscSource, wait_ms: u64) -> AfterEsc {
         let seq: String = std::iter::once('O').chain(fin).collect();
         return AfterEsc::Sequence(vt_key(&seq).map_or(VtOutcome::Swallow, VtOutcome::Key));
     }
-    // The same wait as the `[`: a report split right after it must not leak its tail as keys.
-    if src.peek_down(wait_ms) == Some(u16::from(b'M')) {
-        let bytes: Vec<u32> = std::iter::from_fn(|| src.take_down(4)).take(4).map(u32::from).collect();
-        src.mouse_report();
-        return AfterEsc::Sequence(decode_x10(&bytes).map_or(VtOutcome::Swallow, VtOutcome::Mouse));
-    }
     let mut seq = String::from("[");
     for _ in 0..64 {
         let Some(c) = src.take_down(2) else { break };
@@ -318,12 +223,7 @@ pub fn after_esc(src: &mut impl EscSource, wait_ms: u64) -> AfterEsc {
             break;
         }
     }
-    let out = decode_csi(&seq);
-    if let VtOutcome::Mouse(_) = out {
-        // After the report is decoded: the console's switch flushes the queue.
-        src.mouse_report();
-    }
-    AfterEsc::Sequence(out)
+    AfterEsc::Sequence(decode_csi(&seq))
 }
 
 /// `ConvertFrom-ClaudeVtKey`: a cursor key spelled as VT text (`[A`, `OA`, `[1~`, `[4~`).
@@ -350,53 +250,10 @@ pub fn vt_key(seq: &str) -> Option<KeyPress> {
     Some(KeyPress::named(code))
 }
 
-/// A CSI sequence scanned to its final byte (introducer included): an SGR mouse report
-/// `[<b;x;yM` / `[<b;x;ym`, a VT key, or something swallowed (focus, device report).
+/// A CSI sequence scanned to its final byte (introducer included): a VT key, or something
+/// swallowed (focus, device report).
 pub fn decode_csi(seq: &str) -> VtOutcome {
-    if let Some(m) = parse_sgr(seq) {
-        return VtOutcome::Mouse(m);
-    }
     vt_key(seq).map_or(VtOutcome::Swallow, VtOutcome::Key)
-}
-
-fn parse_sgr(seq: &str) -> Option<MouseEvent> {
-    let body = seq.strip_prefix("[<")?;
-    let released = match body.chars().last()? {
-        'M' => false,
-        'm' => true,
-        _ => return None,
-    };
-    let nums = body.get(..body.len() - 1)?;
-    let mut parts = nums.split(';');
-    let mut next = || {
-        parts
-            .next()
-            .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|p| p.parse::<i64>().ok())
-    };
-    let (b, x, y) = (next()?, next()?, next()?);
-    if parts.next().is_some() {
-        return None;
-    }
-    Some(mouse_from_report(
-        u32::try_from(b).ok()?,
-        i32::try_from(x).ok()?,
-        i32::try_from(y).ok()?,
-        released,
-    ))
-}
-
-/// An X10 report `M b x y` whose three bytes each carry 32 + value.
-pub fn decode_x10(bytes: &[u32]) -> Option<MouseEvent> {
-    match bytes {
-        [_, b, x, y] => Some(mouse_from_report(
-            b.checked_sub(32)?,
-            i32::try_from(x.checked_sub(32)?).ok()?,
-            i32::try_from(y.checked_sub(32)?).ok()?,
-            false,
-        )),
-        _ => None,
-    }
 }
 
 /// The lowercase letter the same physical key produces on the Cyrillic (Russian and Ukrainian)
@@ -451,8 +308,7 @@ pub fn is_hotkey(key: &KeyPress, hotkey: char) -> bool {
 }
 
 /// The strict form for screens whose hotkeys run something heavy (maintenance actions): an
-/// uppercase char or a Shift is never the hotkey, because a split mouse report's text (`M`, an X10
-/// byte) arrives exactly like Shift + a letter. Caps Lock still counts when its flag survived.
+/// uppercase char or a Shift is never the hotkey. Caps Lock still counts when its flag survived.
 pub fn is_hotkey_exact(key: &KeyPress, hotkey: char) -> bool {
     if key.ch == hotkey {
         return true;

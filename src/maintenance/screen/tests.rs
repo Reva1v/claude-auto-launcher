@@ -3,10 +3,10 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::*;
-use crate::input::{Event, MouseEvent, vk};
+use crate::input::{Event, vk};
 use crate::layout::display_width;
 use crate::ui::screen_loop::run;
-use crate::ui::{Activation, PreviewTerm, UiStop};
+use crate::ui::{PreviewTerm, UiStop};
 
 const BIN: &str = r"C:\Users\sample-user\.local\bin\claude.exe";
 
@@ -53,7 +53,7 @@ fn count(lines: &[String], needle: &str) -> usize {
 
 #[test]
 fn frame_fills_the_frame_width_and_shows_the_newest_version() {
-    let f = maintenance_frame(&info(false, Some("A"), Some("B")), (80, 24), "", plain(), &[], -1);
+    let f = maintenance_frame(&info(false, Some("A"), Some("B")), (80, 24), "", plain(), &[]);
     assert_eq!(widest(&f.lines), frame_width(80));
     assert_eq!(count(&f.lines, "2.1.230"), 1);
 }
@@ -64,7 +64,7 @@ fn width_60_keeps_hash_version_and_size_whole() {
     let mut i = info(false, Some(&a), Some(&b));
     i.version_count = 12;
     i.versions_bytes = 3_650_722_201;
-    let f = maintenance_frame(&i, (60, MIN_HEIGHT), "", plain(), &[], -1);
+    let f = maintenance_frame(&i, (60, MIN_HEIGHT), "", plain(), &[]);
     assert_eq!(widest(&f.lines), frame_width(60));
     assert_eq!(count(&f.lines, a.get(..16).unwrap()), 1);
     assert_eq!(count(&f.lines, "12 builds, 3.4 GB"), 1);
@@ -79,17 +79,17 @@ fn short_or_missing_hashes_render() {
             ..InstallInfo::default()
         },
     ] {
-        let f = maintenance_frame(&i, (78, 24), "", plain(), &[], -1);
+        let f = maintenance_frame(&i, (78, 24), "", plain(), &[]);
         assert_eq!(count(&f.lines, "Exception") + count(&f.lines, "error"), 0);
     }
-    let f = maintenance_frame(&InstallInfo::default(), (78, 24), "", plain(), &[], -1);
+    let f = maintenance_frame(&InstallInfo::default(), (78, 24), "", plain(), &[]);
     assert_eq!(count(&f.lines, "missing") + count(&f.lines, "none downloaded"), 2);
 }
 
 #[test]
 fn a_multi_line_status_lands_one_row_per_line() {
     let s = "Running: native (2.1.229)\nPlatform: win32-x64\n\nNo installation issues found.";
-    let f = maintenance_frame(&info(false, None, None), (78, 24), s, plain(), &[], -1);
+    let f = maintenance_frame(&info(false, None, None), (78, 24), s, plain(), &[]);
     assert_eq!(count(&f.lines, "\n"), 0);
     for needle in ["Running: native", "Platform: win32-x64", "No installation issues found"] {
         assert_eq!(count(&f.lines, needle), 1, "{needle}");
@@ -99,15 +99,15 @@ fn a_multi_line_status_lands_one_row_per_line() {
 #[test]
 fn a_long_status_wraps_and_a_tall_one_is_capped_with_headroom() {
     let one = "the updater could not overwrite the running claude.exe, so it was installed by rename: now 2.1.230, verified by hash";
-    let f = maintenance_frame(&info(false, None, None), (78, 24), one, plain(), &[], -1);
+    let f = maintenance_frame(&info(false, None, None), (78, 24), one, plain(), &[]);
     assert_eq!(count(&f.lines, "verified by hash"), 1);
     let long: Vec<String> = (1..=40).map(|i| format!("status line {i}")).collect();
     let long = long.join("\n");
     for h in [16, 24, 50] {
-        let f = maintenance_frame(&info(false, None, None), (78, h), &long, plain(), &[], -1);
+        let f = maintenance_frame(&info(false, None, None), (78, h), &long, plain(), &[]);
         assert!(f.lines.len() < h, "a spare row at height {h}");
     }
-    let f = maintenance_frame(&info(false, None, None), (78, 24), &long, plain(), &[], -1);
+    let f = maintenance_frame(&info(false, None, None), (78, 24), &long, plain(), &[]);
     assert_eq!(count(&f.lines, "status line 1 "), 1, "the cap keeps the head");
     assert_eq!(count(&f.lines, "status line 40"), 0);
     assert_eq!(count(&f.lines, "more lines"), 1);
@@ -116,29 +116,25 @@ fn a_long_status_wraps_and_a_tall_one_is_capped_with_headroom() {
 #[test]
 fn both_verdicts_survive_the_minimum_width() {
     for w in [50, 60] {
-        let f = maintenance_frame(&info(false, None, None), (w, MIN_HEIGHT), "", plain(), &[], -1);
+        let f = maintenance_frame(&info(false, None, None), (w, MIN_HEIGHT), "", plain(), &[]);
         assert_eq!(count(&f.lines, "press u to install it"), 1, "width {w}");
-        let f = maintenance_frame(&info(true, None, None), (w, MIN_HEIGHT), "", plain(), &[], -1);
+        let f = maintenance_frame(&info(true, None, None), (w, MIN_HEIGHT), "", plain(), &[]);
         assert_eq!(count(&f.lines, "newest downloaded build"), 1, "width {w}");
     }
 }
 
-fn footer_keys(map: &RowMap) -> String {
-    map.footer
-        .iter()
-        .map(|s| s.ch.map_or_else(|| s.key.clone(), |c| c.to_string()))
-        .collect::<Vec<_>>()
-        .join(",")
-}
+const HINTS: [&str; 7] = ["[u]", "[r]", "[d]", "[m]", "[p]", "[i]", "[esc]"];
 
 #[test]
-fn every_hint_is_clickable_even_at_50_columns_with_a_cjk_label() {
-    let f = maintenance_frame(&info(true, None, None), (100, 24), "", plain(), &reindex(), -1);
-    assert_eq!(footer_keys(&f.map), "u,r,d,m,p,i,Escape");
+fn every_hint_is_shown_even_at_50_columns_with_a_cjk_label() {
+    let f = maintenance_frame(&info(true, None, None), (100, 24), "", plain(), &reindex());
+    let text = f.lines.join("\n");
+    assert!(HINTS.iter().all(|h| text.contains(h)), "{text}");
     let mut cjk = reindex();
     cjk[0].label = "\u{5168}\u{91CF}\u{91CD}\u{5EFA}\u{7D22}\u{5F15}\u{FF08}\u{6162}\u{FF09}".into();
-    let f = maintenance_frame(&info(true, None, None), (50, 24), "", plain(), &cjk, -1);
-    assert_eq!(footer_keys(&f.map), "u,r,d,m,p,i,Escape");
+    let f = maintenance_frame(&info(true, None, None), (50, 24), "", plain(), &cjk);
+    let text = f.lines.join("\n");
+    assert!(HINTS.iter().all(|h| text.contains(h)), "{text}");
     assert!(widest(&f.lines) <= 49);
     assert!(f.lines.join("\n").contains(&cjk[0].label));
 }
@@ -147,7 +143,7 @@ fn every_hint_is_clickable_even_at_50_columns_with_a_cjk_label() {
 fn at_50_columns_every_hint_is_readable_and_the_frame_has_headroom() {
     let long: Vec<String> = (1..=40).map(|i| format!("status line {i} with some words in it")).collect();
     for h in [MIN_HEIGHT, 24, 30] {
-        let f = maintenance_frame(&info(false, None, None), (50, h), &long.join("\n"), plain(), &reindex(), -1);
+        let f = maintenance_frame(&info(false, None, None), (50, h), &long.join("\n"), plain(), &reindex());
         let text = f.lines.join("\n");
         for hint in [
             "[u] update",
@@ -162,15 +158,16 @@ fn at_50_columns_every_hint_is_readable_and_the_frame_has_headroom() {
         }
         assert!(f.lines.len() < h);
     }
-    let f = maintenance_frame(&info(false, None, None), (50, 24), "", plain(), &reindex(), -1);
-    assert!(f.map.footer_lines >= 2, "at 50 columns the footer wraps");
+    let f = maintenance_frame(&info(false, None, None), (50, 24), "", plain(), &reindex());
+    let at = |h: &str| f.lines.iter().position(|l| l.contains(h)).unwrap();
+    assert_ne!(at("[u] update"), at("[esc] back"), "at 50 columns the footer wraps");
 }
 
 #[test]
 fn no_action_no_hint() {
-    let f = maintenance_frame(&info(false, None, None), (78, 24), "", plain(), &[], -1);
+    let f = maintenance_frame(&info(false, None, None), (78, 24), "", plain(), &[]);
     assert!(!f.lines.join("\n").contains("full reindex"));
-    let f = maintenance_frame(&info(false, None, None), (78, 24), "", plain(), &reindex(), -1);
+    let f = maintenance_frame(&info(false, None, None), (78, 24), "", plain(), &reindex());
     assert!(f.lines.join("\n").contains("[i] full reindex"));
 }
 
@@ -306,17 +303,8 @@ impl Term for T {
         }
         self.q.pop_front().ok_or(UiStop::KeysExhausted)
     }
-    fn window_top(&mut self) -> i32 {
-        0
-    }
-    fn input_pending(&mut self) -> bool {
-        false
-    }
     fn record_time(&self) -> Option<u64> {
         self.now
-    }
-    fn last_activation(&mut self) -> &mut Option<Activation> {
-        self.inner.last_activation()
     }
     fn drain(&mut self) {
         self.drains += 1;
@@ -335,17 +323,6 @@ fn key(c: char) -> Event {
 
 fn esc() -> Event {
     Event::Key(KeyPress::named(vk::ESCAPE))
-}
-
-fn click(x: i32, y: i32, double: bool) -> Event {
-    Event::Mouse(MouseEvent {
-        x,
-        y,
-        left: true,
-        buttons: 1,
-        is_double_click: double,
-        ..MouseEvent::default()
-    })
 }
 
 /// Runs the screen over `events`; returns (log, the last frame painted, term, result).
@@ -389,18 +366,6 @@ fn go_timed(
     (log, status, t, r)
 }
 
-fn map_at(size: (usize, usize), actions: &[MaintenanceAction]) -> RowMap {
-    let mut o = FakeOps {
-        log: Rc::default(),
-        exit_code: 0,
-    };
-    maintenance_frame(&o.info(), size, "", plain(), actions, -1).map
-}
-
-fn span(map: &RowMap, c: char) -> crate::frame::FooterSpan {
-    map.footer.iter().find(|s| s.ch == Some(c)).unwrap().clone()
-}
-
 #[test]
 fn ctrl_c_and_escape_leave() {
     let ctrl_c = Event::Key(KeyPress {
@@ -411,53 +376,6 @@ fn ctrl_c_and_escape_leave() {
     });
     assert_eq!(go(vec![ctrl_c], &[], vec![], 0, (100, 24)).3, Ok(None));
     assert_eq!(go(vec![esc()], &[], vec![], 0, (100, 24)).3, Ok(None));
-}
-
-#[test]
-fn clicking_esc_back_leaves_and_one_column_past_a_hint_does_not() {
-    let m = map_at((100, 24), &reindex());
-    let e = m.footer.iter().find(|s| s.key == "Escape").unwrap().clone();
-    let y = m.footer_y.unwrap();
-    let fy = |l: usize| y + i32::try_from(l).unwrap();
-    assert_eq!(
-        go(vec![click(e.start, fy(e.line), false)], &reindex(), vec![], 0, (100, 24)).3,
-        Ok(None)
-    );
-    let d = span(&m, 'd');
-    assert_eq!(d.line, 0, "doctor sits on the first footer line");
-    assert_eq!(
-        go(vec![click(d.end + 1, fy(d.line), false)], &reindex(), vec![], 0, (100, 24)).3,
-        Err(UiStop::KeysExhausted)
-    );
-}
-
-#[test]
-fn hovering_buttons_paints_three_distinct_frames() {
-    let m = map_at((100, 24), &reindex());
-    let y = m.footer_y.unwrap();
-    let mv = |s: &crate::frame::FooterSpan| {
-        Event::Mouse(MouseEvent {
-            x: s.start,
-            y: y + i32::try_from(s.line).unwrap(),
-            is_move: true,
-            ..MouseEvent::default()
-        })
-    };
-    let (_, _, t, _) = go(
-        vec![mv(&span(&m, 'd')), mv(&span(&m, 'p')), esc()],
-        &reindex(),
-        vec![],
-        0,
-        (100, 24),
-    );
-    assert_eq!(t.frames.len(), 3);
-    assert_ne!(t.frames[0], t.frames[1]);
-    assert_ne!(t.frames[1], t.frames[2]);
-    assert!(
-        t.frames[1].contains(crate::theme::ACCENT_BG),
-        "the hovered button gets the accent cap"
-    );
-    assert!(!t.frames[0].contains(crate::theme::ACCENT_BG));
 }
 
 #[test]
@@ -483,67 +401,6 @@ fn one_press_only_warns_the_second_runs_once() {
         t.frames.iter().any(|f| f.contains("running full reindex...")),
         "a running frame first"
     );
-}
-
-/// Where hint `c` sits in the frame drawn with `status`: the footer moves down as a status
-/// appears, and a reader clicks where it is.
-fn hint_at(size: (usize, usize), status: &str, c: char) -> (i32, i32) {
-    let mut o = FakeOps {
-        log: Rc::default(),
-        exit_code: 0,
-    };
-    let m = maintenance_frame(&o.info(), size, status, plain(), &reindex(), -1).map;
-    let s = span(&m, c);
-    (s.start, m.footer_y.unwrap() + i32::try_from(s.line).unwrap())
-}
-
-const ARMED_I: &str = "confirm: press i again to run full reindex (the screen will sit still while it runs)";
-
-#[test]
-fn clicking_the_hint_twice_runs_once_but_a_double_click_does_not_confirm() {
-    let (x1, y1) = hint_at((100, 24), "", 'i');
-    let (x2, y2) = hint_at((100, 24), ARMED_I, 'i');
-    let (log, ..) = go(
-        vec![click(x1, y1, false), click(x2, y2, false), esc()],
-        &reindex(),
-        vec![],
-        0,
-        (100, 24),
-    );
-    assert_eq!(log.runs.len(), 1);
-    let (log, ..) = go(
-        vec![click(x1, y1, false), click(x2, y2, true), esc()],
-        &reindex(),
-        vec![],
-        0,
-        (100, 24),
-    );
-    assert_eq!(log.runs.len(), 0);
-}
-
-#[test]
-fn a_hint_on_a_wrapped_footer_line_is_clicked_at_its_own_line() {
-    let m = map_at((50, 24), &reindex());
-    assert!(span(&m, 'i').line >= 1);
-    let (x1, y1) = hint_at((50, 24), "", 'i');
-    let (x2, y2) = hint_at((50, 24), ARMED_I, 'i');
-    let (log, ..) = go(
-        vec![click(x1, y1, false), click(x2, y2, false), esc()],
-        &reindex(),
-        vec![],
-        0,
-        (50, 24),
-    );
-    assert_eq!(log.runs.len(), 1);
-    let first = m.footer_y.unwrap();
-    let (log, ..) = go(
-        vec![click(x1, first, false), click(x1, first, false), esc()],
-        &reindex(),
-        vec![],
-        0,
-        (50, 24),
-    );
-    assert_eq!(log.runs.len(), 0, "the same column on the first footer line is not that hint");
 }
 
 #[test]

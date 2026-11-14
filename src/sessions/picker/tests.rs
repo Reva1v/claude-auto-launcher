@@ -126,16 +126,3 @@ fn scoped_picker_fills_pages_and_tab_widens_to_the_account() {
         "the scoped pages kept coming on Down"
     );
 }
-
-#[test]
-fn a_click_selects_and_a_second_click_opens() {
-    let first = vec![row("a", "x", 1), row("b", "x", 1)];
-    let mut s = PickerScreen::new(first, None, 0, &[], "", style(), clock());
-    s.before();
-    assert_eq!(s.click(&Hit::ListRow(1)), Flow::Continue);
-    s.before();
-    assert_eq!(s.cursor.index, 1);
-    assert!(matches!(s.activate(&Hit::ListRow(1)), Some(Flow::Done(Some(p))) if p.session.session_id == "b"));
-    assert_eq!(s.click(&Hit::ListRow(9)), Flow::Continue);
-    assert_eq!(s.cursor.index, 1, "a click past the end moves nothing");
-}

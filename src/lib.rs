@@ -17,7 +17,6 @@ pub mod maintenance;
 pub mod out;
 pub mod prefs;
 pub mod projects;
-pub mod remote;
 pub mod sessions;
 pub(crate) mod sys;
 pub mod theme;

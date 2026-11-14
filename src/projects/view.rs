@@ -8,11 +8,10 @@ use regex::Regex;
 use super::Project;
 use super::select::{Row, RowKind, project_count, project_rows};
 use crate::frame::{
-    self, ActionHit, CellSpan, FooterLight, Frame, Hint, ListMap, MIN_HEIGHT, MIN_WIDTH, RadioSpec, RowMap, Style, TWO_PANE_WIDTH,
-    new_hint_footer, new_radio_row,
+    self, FooterLight, Frame, Hint, MIN_HEIGHT, MIN_WIDTH, RadioSpec, Style, TWO_PANE_WIDTH, new_hint_footer, new_radio_row,
 };
 use crate::launch::{LAUNCH_MODES, launch_mode, step_option};
-use crate::layout::{display_width, limit_line, limit_path, new_box, viewport};
+use crate::layout::{limit_line, limit_path, new_box, viewport};
 use crate::list::{ListRow, add_picker_color, new_list_row};
 use crate::theme::{self, Glyphs, glyphs};
 
@@ -119,15 +118,9 @@ pub(crate) struct ProjectView<'a> {
     pub height: usize,
     pub now_ms: i64,
     pub style: Style,
-    /// Footer button under the mouse (-1 none).
-    pub hover: i32,
     /// A rejected pick, shown once in the title.
     pub notice: &'a str,
     pub action: &'a str,
-    /// List index under the mouse (-1 none); paints only.
-    pub hover_row: i32,
-    /// Action value under the mouse ('' none); paints only.
-    pub hover_value: &'a str,
 }
 
 fn footer_hints() -> Vec<Hint> {
@@ -165,7 +158,7 @@ fn title(v: &ProjectView<'_>, g: &Glyphs) -> String {
 }
 
 /// One list row's text: project, cwd, or the free-path row.
-fn row_text(r: &Row, mark: &str, hovered: bool, inner: usize, wide: bool, v: &ProjectView<'_>, g: &Glyphs) -> String {
+fn row_text(r: &Row, mark: &str, inner: usize, wide: bool, v: &ProjectView<'_>, g: &Glyphs) -> String {
     let ascii = v.style.ascii;
     let named = |n: &str| if r.worktree { format!("{} {n}", g.worktree) } else { n.to_owned() };
     let age = r.last_activity_ms.map(|t| relative_age(t, v.now_ms)).unwrap_or_default();
@@ -178,7 +171,6 @@ fn row_text(r: &Row, mark: &str, hovered: bool, inner: usize, wide: bool, v: &Pr
                 label: &label,
                 width: inner,
                 ascii,
-                hover: hovered,
                 ..ListRow::default()
             };
             if r.kind == RowKind::Cwd && age.is_empty() {
@@ -208,12 +200,7 @@ fn row_text(r: &Row, mark: &str, hovered: bool, inner: usize, wide: bool, v: &Pr
         }
         RowKind::Path => {
             let name = limit_line(&theme::strip_ctl(&r.name), inner.saturating_sub(mark.chars().count() + 3), ascii);
-            let row = format!("{mark}{} {name}", g.bullet);
-            if hovered {
-                theme::add_hover_span(&format!("{row}{}", " ".repeat(inner.saturating_sub(display_width(&row)))))
-            } else {
-                row
-            }
+            format!("{mark}{} {name}", g.bullet)
         }
     }
 }
@@ -230,11 +217,9 @@ struct Window {
 /// The visible rows and the body line of each. Two separator rules, mirrored by
 /// `project_viewport`: a blank line above the free-path row unless it opens the window, and one
 /// under the cwd row unless it closes the window or the free-path row follows it.
-fn list_body(rows: &[Row], w: &Window, v: &ProjectView<'_>, g: &Glyphs) -> (Vec<String>, Vec<usize>) {
-    let hover_row = usize::try_from(v.hover_row).ok();
+fn list_body(rows: &[Row], w: &Window, v: &ProjectView<'_>, g: &Glyphs) -> Vec<String> {
     let end = w.start + w.visible;
     let mut body: Vec<String> = Vec::new();
-    let mut row_ys: Vec<usize> = Vec::new();
     for i in w.start..end {
         let Some(r) = rows.get(i) else { break };
         if r.kind == RowKind::Path && !body.is_empty() {
@@ -245,13 +230,12 @@ fn list_body(rows: &[Row], w: &Window, v: &ProjectView<'_>, g: &Glyphs) -> (Vec<
         } else {
             "   ".to_owned()
         };
-        row_ys.push(body.len());
-        body.push(row_text(r, &mark, hover_row == Some(i), w.inner, w.wide, v, g));
+        body.push(row_text(r, &mark, w.inner, w.wide, v, g));
         if r.kind == RowKind::Cwd && i + 1 < end && rows.get(i + 1).is_some_and(|n| n.kind != RowKind::Path) {
             body.push(String::new());
         }
     }
-    (body, row_ys)
+    body
 }
 
 /// `Get-ProjectFrame`. The current directory leads, the registry follows newest first, the
@@ -260,10 +244,6 @@ pub(crate) fn project_frame(v: &ProjectView<'_>) -> Frame {
     if v.width < MIN_WIDTH || v.height < MIN_HEIGHT {
         return Frame {
             lines: frame::too_small_frame(v.width, v.height, v.style.ascii),
-            map: RowMap {
-                list: Some(ListMap::default()),
-                ..RowMap::default()
-            },
         };
     }
     let g = glyphs(v.style.ascii);
@@ -284,7 +264,7 @@ pub(crate) fn project_frame(v: &ProjectView<'_>) -> Frame {
         inner,
         wide,
     };
-    let (mut body, row_ys) = list_body(&rows, &w, v, &g);
+    let mut body = list_body(&rows, &w, v, &g);
     while body.len() < list_lines {
         body.push(String::new());
     }
@@ -313,50 +293,22 @@ pub(crate) fn project_frame(v: &ProjectView<'_>) -> Frame {
             texts: &values,
             label_width: 8,
             max_width: inner,
-            hover: v.hover_value,
             compact: false,
         },
         &g,
     );
-    let action_index = body.len();
     body.push(radio.text);
 
     let lines = new_box(&body, fw, &title(v, &g), &g, v.style.ascii);
-    let first_row_y = lines.len() - body.len() - 1;
-    let y = |n: usize| i32::try_from(first_row_y + n).unwrap_or(i32::MAX);
-    let mut map = RowMap {
-        list: Some(ListMap {
-            first_row_y: y(0),
-            row_count: i32::try_from(visible).unwrap_or(0),
-            start: i32::try_from(start).unwrap_or(0),
-            row_ys: row_ys.iter().map(|r| y(*r)).collect(),
-        }),
-        action: Some(ActionHit {
-            y: y(action_index),
-            cells: radio
-                .cells
-                .iter()
-                .map(|c| CellSpan {
-                    start: c.start + 1,
-                    end: c.end + 1,
-                    value: c.value.clone(),
-                })
-                .collect(),
-        }),
-        ..RowMap::default()
-    };
     let selected = launch_mode(&current)
         .and_then(|m| m.hotkey)
         .map(|k| (String::new(), Some(k)))
         .into_iter()
         .collect();
-    let light = FooterLight {
-        hover: frame::footer_hover(&footer, v.hover),
-        selected,
-    };
+    let light = FooterLight { selected };
     let painter = |l: &str, enabled: bool| add_picker_color(l, enabled, &g);
-    let lines = frame::complete_frame(&lines, &footer, fw, v.style, &painter, &light, &mut map);
-    Frame { lines, map }
+    let lines = frame::complete_frame(&lines, &footer, fw, v.style, &painter, &light);
+    Frame { lines }
 }
 
 #[cfg(test)]

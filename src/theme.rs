@@ -49,14 +49,10 @@ pub fn palette(name: &str) -> Option<&'static str> {
 /// Dim-span markers: C0 controls, zero cells wide, resolved after layout.
 pub const DIM_OPEN: char = '\u{1}';
 pub const DIM_CLOSE: char = '\u{2}';
-/// Hover-band markers, resolved LAST so the band can repaint over every inner Reset.
-pub const HOVER_OPEN: char = '\u{4}';
-pub const HOVER_CLOSE: char = '\u{5}';
 
 static ANSI_COLOR: LazyLock<Regex> = LazyLock::new(|| re(r"\x1b\[[0-9;]*m"));
 static CTL: LazyLock<Regex> = LazyLock::new(|| re(r"[\x00-\x1F]"));
 static DIM_PAIR: LazyLock<Regex> = LazyLock::new(|| re("\u{1}([^\u{1}\u{2}]*)\u{2}"));
-static HOVER_PAIR: LazyLock<Regex> = LazyLock::new(|| re("\u{4}([^\u{4}\u{5}]*)\u{5}"));
 
 /// Compiles a pattern that is a literal in this crate.
 #[expect(clippy::expect_used, reason = "every caller passes a pattern literal checked by the tests")]
@@ -80,31 +76,6 @@ pub fn add_dim_span_color(line: &str, enabled: bool) -> String {
         out = out.replace(DIM_OPEN, DIM) + RESET;
     }
     out.replace(DIM_CLOSE, RESET)
-}
-
-/// `Add-HoverSpan`: marks a finished piece of plain text as hovered.
-pub fn add_hover_span(text: &str) -> String {
-    format!("{HOVER_OPEN}{text}{HOVER_CLOSE}")
-}
-
-/// `Add-HoverSpanColor`: the band as a background that survives every inner Reset.
-pub fn add_hover_span_color(line: &str, enabled: bool) -> String {
-    if !line.contains(HOVER_OPEN) && !line.contains(HOVER_CLOSE) {
-        return line.to_owned();
-    }
-    if !enabled {
-        return line.replace([HOVER_OPEN, HOVER_CLOSE], "");
-    }
-    let paint = |caps: &regex::Captures<'_>| {
-        let inner = caps.get(1).map_or("", |m| m.as_str());
-        format!("{BUTTON_BG}{}{RESET}", inner.replace(RESET, &format!("{RESET}{BUTTON_BG}")))
-    };
-    let mut out = HOVER_PAIR.replace_all(line, paint).into_owned();
-    if out.contains(HOVER_OPEN) {
-        out.push(HOVER_CLOSE);
-        out = HOVER_PAIR.replace_all(&out, paint).into_owned();
-    }
-    out.replace(HOVER_CLOSE, "")
 }
 
 /// `Test-ColorSupported`: `NO_COLOR` and a dumb terminal opt out.
@@ -252,17 +223,6 @@ mod tests {
         assert_eq!(add_dim_span_color(&l, false), "abc");
         assert_eq!(add_dim_span_color(&l, true), format!("a{DIM}b{RESET}c"));
         assert_eq!(add_dim_span_color(&format!("a{DIM_OPEN}b"), true), format!("a{DIM}b{RESET}"));
-    }
-
-    #[test]
-    fn hover_band_repaints_over_inner_resets() {
-        let l = format!("x{HOVER_OPEN}a{RESET}b{HOVER_CLOSE}y");
-        assert_eq!(add_hover_span_color(&l, true), format!("x{BUTTON_BG}a{RESET}{BUTTON_BG}b{RESET}y"));
-        assert_eq!(
-            add_hover_span_color(&format!("{HOVER_OPEN}ab"), true),
-            format!("{BUTTON_BG}ab{RESET}")
-        );
-        assert_eq!(add_hover_span_color(&l, false), format!("xa{RESET}by"));
     }
 
     #[test]

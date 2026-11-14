@@ -69,26 +69,21 @@ and requirements under [Install](#install).
   </tr>
   <tr>
     <td valign="top">
-      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/feature-sharing-dark.svg"><img alt="" src="docs/media/feature-sharing-light.svg" width="48" height="48"></picture><br>
-      <b>Multi-account sharing</b> (opt-in)<br>
-      Settings, skills, agents, hooks and projects linked from one account into the others, MCP servers mirrored, repaired on every launch.
-    </td>
-    <td valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/feature-secrets-dark.svg"><img alt="" src="docs/media/feature-secrets-light.svg" width="48" height="48"></picture><br>
       <b>Per-project secrets</b><br>
       Files in a secrets folder become the session's environment variables, so no token sits in a config file.
     </td>
-  </tr>
-  <tr>
     <td valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/feature-hooks-dark.svg"><img alt="" src="docs/media/feature-hooks-light.svg" width="48" height="48"></picture><br>
       <b>Launch hooks and maintenance</b><br>
       Scripts run beside each launch. A maintenance screen for update, doctor, MCP list and your own actions.
     </td>
+  </tr>
+  <tr>
     <td valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/feature-keys-dark.svg"><img alt="" src="docs/media/feature-keys-light.svg" width="48" height="48"></picture><br>
-      <b>Keyboard and mouse, one file</b><br>
-      Every screen works from the keyboard, and hover, click and the wheel work too. Rust, one <code>.exe</code>, no runtime.
+      <b>Keyboard only, one file</b><br>
+      Every screen works from the keyboard: arrows or WASD, on any layout. Rust, one <code>.exe</code>, no runtime.
     </td>
   </tr>
 </table>
@@ -136,12 +131,11 @@ to the CLI.
 | **Project** | `enter` runs the action on the highlighted row · `a`/`d` step the action (`new`, `continue`, `resume`, `worktree`) · `c` continue · `r` resume · `t` new git worktree (`-w`) · `/` filter · `esc` back |
 | **Session picker** | `enter` open · `f` fork · `tab` this project or every project · `/` filter · `esc` back |
 | **Maintenance** | `u` update · `r` rename swap · `d` doctor · `m` mcp list · `p` prune · one key per `maintenanceActions` entry · `esc` back |
-| **Mouse** | hover highlights · click selects · click the highlighted row to run it · click a footer button to press its key · wheel scrolls |
 
 The project screen lists the current directory first, then known projects from `~/.claude/projects`.
 Scratch directories (under the temp folder or a profile's `jobs\<id>\tmp`) are left out and counted
 in the title. Headless sessions (`claude -p`, the SDKs) are left out of the picker the same way. The
-action opens at `new` every launch. `CLAUDE_AUTO_NO_MOUSE=1` turns the mouse off.
+action opens at `new` every launch.
 
 <p align="center">
   <a href="docs/media/sessions-walk.mp4"><img alt="The session picker: a project's past sessions on the left, the highlighted one's last messages previewed on the right, the preview following the cursor, then tab widens the list to every project" src="docs/media/sessions-walk.gif" width="100%"></a>
@@ -211,18 +205,15 @@ exit 1 ran out of keys before a launch or a quit.
 |---|---|
 | `CLAUDE_AUTO_CONFIG` | path to the config file, instead of `~/.claude/claude-auto.json` |
 | `CLAUDE_AUTO_PREFS` | path to the remembered-choices file, instead of `~/.claude/claude-auto-prefs.json` |
-| `CLAUDE_AUTO_NO_MOUSE=1` | never arms mouse input |
 | `CLAUDE_AUTO_NO_UPDATE=1` | skips the release-channel check and the update it would run before the launch screen |
 | `CLAUDE_AUTO_INPUT_TRACE=1` | logs every raw input record to `~/.claude/claude-auto-logs/input-<date>-<pid>.log` |
 | `CLAUDE_AUTO_ASCII=1` | forces ASCII box drawing (otherwise auto-detected from the console code page) |
 | `CLAUDE_AUTO_PREVIEW=1` | drives the whole UI and prints the `claude` command it would run, without running it. The maintenance screen is the one exception |
 | `CLAUDE_AUTO_PREVIEW_KEYS` | a key script for a preview run, e.g. `Enter,r,Enter` |
 | `CLAUDE_AUTO_PREVIEW_SIZE` | the preview's terminal size, e.g. `100x30` (default `78x24`) |
-| `CLAUDE_AUTO_PROJECTS_ROOT` | the projects directory the project screen and the picker read, instead of `~/.claude/projects` (a test seam) |
+| `CLAUDE_AUTO_PROJECTS_ROOT` | the projects directory the project screen reads, instead of `~/.claude/projects` (a test seam) |
 | `CLAUDE_AUTO_RATE_LIMITS_DIR` | where the usage records are read, instead of `~/.claude/rate-limits` (a test seam) |
 | `CLAUDE_AUTO_DEBUG=1` | debug mode, see below. `footer` adds a timing line under the screen |
-| `CLAUDE_BRIDGE_ROOT` | path to the `claude-tg-bridge` checkout the `remote` row switches |
-| `CLAUDE_AUTO_MIRROR_EXCLUDE`, `CLAUDE_AUTO_MIRROR_SECRETS=0` | the MCP mirror's exclude list and credential opt-out (see [Multi-account sharing](#multi-account-sharing)) |
 | `NO_COLOR`, `TERM=dumb` | disable colour output |
 
 The session the launcher starts carries `CLAUDE_AUTO_LAUNCHED=1`, so a SessionStart hook can tell a
@@ -250,7 +241,7 @@ Off, nothing changes and nothing extra is read or written.
 ## Configuration
 
 `~/.claude/claude-auto.json` (or `CLAUDE_AUTO_CONFIG`). No file = one account, `work` ->
-`~/.claude`, sharing and remote off.
+`~/.claude`.
 
 ```json
 {
@@ -258,7 +249,6 @@ Off, nothing changes and nothing extra is read or written.
     { "key": "work", "root": "~/.claude", "label": "work account", "tint": "Green" },
     { "key": "second", "root": "~/.claude-second", "label": "second account", "tint": "Magenta" }
   ],
-  "sharing": false,
   "launchHooks": ["~/scripts/after-launch.ps1"],
   "maintenanceActions": [{ "key": "i", "label": "reindex", "script": "~/scripts/reindex.ps1", "confirmTwice": true }]
 }
@@ -274,10 +264,7 @@ two-account starting point.
 
 | key | type | default | notes |
 |---|---|---|---|
-| `accounts[]` | `{key, root, label, tint, hidden, archived}` | one `work` account | key 1-8 chars, unique (a shared first letter is fine: the no-UI prompt advertises the shortest unique prefix). root absolute, exactly one must resolve to `~/.claude` (the canonical account). tint one of Green/Magenta/Cyan/Blue/Yellow/Red. hidden omits it from the tab strip and the no-UI prompt's text, though it stays typeable there. archived makes the launcher ignore it entirely (no tab, no prompt entry, no relink or junction, no limits, not restored from prefs) and is refused with a warning on the canonical account, while its key still counts for uniqueness. Breaking any one of these rules discards the WHOLE roster: the warning names the culprit and its value, and every account falls back to the single default `work` account |
-| `sharing` | bool | `false` | forced off with fewer than two accounts. Read [Multi-account sharing](#multi-account-sharing) before turning it on |
-| `remote` | bool | `false` | adds a Remote row: `on` starts [claude-tg-bridge](https://github.com/Shura4eburek/claude-tg-bridge) if it is not running, `off` stops it. The bridge serves every live session, so the row is not per session. Needs a built checkout (`CLAUDE_BRIDGE_ROOT`); without a bot token the bridge runs as an app only |
-| `riderMcp` | `auto`\|`on`\|`off` | `auto` | `auto` scans for Rider's MCP port only while Rider is running |
+| `accounts[]` | `{key, root, label, tint, hidden, archived}` | one `work` account | key 1-8 chars, unique (a shared first letter is fine: the no-UI prompt advertises the shortest unique prefix). root absolute, exactly one must resolve to `~/.claude` (the canonical account). tint one of Green/Magenta/Cyan/Blue/Yellow/Red. hidden omits it from the tab strip and the no-UI prompt's text, though it stays typeable there. archived makes the launcher ignore it entirely (no tab, no prompt entry, no limits, not restored from prefs) and is refused with a warning on the canonical account, while its key still counts for uniqueness. Breaking any one of these rules discards the WHOLE roster: the warning names the culprit and its value, and every account falls back to the single default `work` account |
 | `extraMcpConfigs[]` | paths | `["~/.claude/mcp-shared.json"]` | must be absolute. A relative entry is skipped with a warning |
 | `secretsRoot` | path | `~/.claude-secrets` | must be absolute. See [Secrets](#secrets) |
 | `launchHooks[]` | paths | `[]` | `.ps1`/`.js`/`.mjs`/`.cmd`, run after the account choice with the chosen project as the working directory, each best-effort. Must be absolute. Entries run at the same time; an entry that is an array of paths runs them in order (`["a.ps1", ["b.ps1", "c.ps1"]]`) |
@@ -292,35 +279,10 @@ of the launched session (file name = variable name, content = value). `.md` file
 are skipped. Three tiers apply in order, each later one overriding the earlier: `shared/`,
 `<slug>/org/` (opted in with a junction, never automatic), then `<slug>/` for the chosen project.
 
-### Multi-account sharing
-
-`sharing: true` (two or more accounts, off by default) hardlinks `settings.json` and
-`statusline.js`, symlinks `CLAUDE.md`, and junctions `projects`, `plugins`, `hooks`, `agents`,
-`skills`, `rules`, `sessions`, `file-history`, `session-env`, `tasks` and `shell-snapshots` from
-every secondary account's root back to the canonical (`~/.claude`) one, repaired on every launch.
-
-> [!WARNING]
-> Read this before you turn sharing on.
-> - The repair links from whichever copy is NEWEST anywhere, so a newer secondary copy can REPLACE
->   the canonical one. The losing copy survives as `<file>.pre-relink`, the three before it as
->   `<file>.pre-relink.<yyyyMMdd-HHmmss>`. A `CLAUDE.md` copy equal to the canonical one is
->   replaced and saved as `CLAUDE.md.pre-symlink.<yyyyMMdd-HHmmss>`.
-> - Enabling it CREATES every secondary account's root directory on the next launch.
-> - Each junction it creates gets two `icacls` deny ACEs, so removing one later needs
->   `icacls <path> /L /remove:d "<user>"` before a plain delete works.
-> - The MCP mirror copies user- and project-scoped server definitions from the canonical account
->   into the others verbatim, secrets included (a server's `env` and `headers`).
->   `CLAUDE_AUTO_MIRROR_SECRETS=0` copies servers without those two fields and keeps the target's
->   own. `CLAUDE_AUTO_MIRROR_EXCLUDE=name1,name2` never touches those servers.
-
-The canonical definition wins in both MCP scopes: a missing server is added, one defined differently
-is replaced, a server only the target has is kept. The mirror is built into the launcher: no Node
-needed.
-
 <details><summary><b>Files it writes</b></summary>
 
-- `~/.claude/claude-auto-prefs.json` - remembered account, model, effort, advisor, permission and
-  remote choices.
+- `~/.claude/claude-auto-prefs.json` - remembered account, model, effort, advisor and permission
+  choices.
 - `~/.claude/launcher-logs/*.jsonl` - one file per day, 14-day retention. Records each launch: the
   working directory, the launcher's own argument vector, the launcher version (`psVersion`, which
   reads `rust <version>`), the terminal it came out of, and the choices made.
@@ -332,11 +294,7 @@ needed.
 - `~/.claude/claude-auto-update.json` - the release channel's last answer (30 minutes, a failure 5).
 - `~/.claude/claude-auto-projects.json` - the project screen's registry cache.
 - `~/.claude/claude-auto-rs-sessions.json` - the session picker's summary cache.
-- `%TEMP%\claude-mcp-rider-<pid>.json` - per-launch Rider MCP config, swept after a day.
 - `%TEMP%\claude-auto-projects-preview-<pid>.json` - the project cache of a preview run, swept after a day.
-- `%TEMP%\claude-rider-mcp-port.txt` - cached Rider MCP port, so most launches skip the port scan.
-- `%TEMP%\claude-tg-bridge.log` and `claude-tg-bridge.build.log` - the output of the bridge this launcher started (`remote: true` only), overwritten on each start.
-- `<file>.pre-relink` and its dated copies beside a shared file a sharing repair replaced.
 
 The launch screen's usage bars need a `~/.claude/rate-limits/<key>.json` writer
 (`{"fiveHour": 34, "sevenDay": 61, "atMs": <epoch ms>}`). Nothing in this repo writes that file.
@@ -358,10 +316,9 @@ Windows path in JSON: `"C:\Users\me\.claude"` is invalid JSON escaping.
 
 **The box drawing is mojibake.** Set `CLAUDE_AUTO_ASCII=1`, or switch the console to UTF-8.
 
-**Arrows or the mouse behave oddly in an embedded terminal.** Some terminals (Rider's, for one) send
-mouse reports as VT text rather than as console records. The launcher decodes them, but if it goes
-wrong, `CLAUDE_AUTO_NO_MOUSE=1` disables mouse input and `CLAUDE_AUTO_INPUT_TRACE=1` logs every raw
-input record for a bug report.
+**Arrows behave oddly in an embedded terminal.** Some terminals send cursor keys as VT text rather
+than as console records. The launcher decodes them; if it goes wrong, `CLAUDE_AUTO_INPUT_TRACE=1`
+logs every raw input record for a bug report.
 
 </details>
 
@@ -373,8 +330,6 @@ Nothing is installed outside your own user profile, and there is no uninstaller.
 2. Delete the clone.
 3. Optional, to remove the state too: the `claude-auto-*.json` files, `launcher-logs/` and
    `claude-auto-logs/` under `~/.claude` (full list under **Files it writes**).
-4. **Only if you ever set `sharing: true`**: lift the two deny ACEs on each junction it created
-   (`icacls <path> /L /remove:d "<user>"`), then remove the junction.
 
 </details>
 

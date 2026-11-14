@@ -1,6 +1,5 @@
 //! The picker frame (`Get-PickerFrame` and its helpers): master-detail at >= 100 columns, one
-//! column below with the preview underneath, and the frame memo that repaints only the lines a
-//! hover change touched.
+//! column below with the preview underneath, and the frame memo that reuses an unchanged frame.
 
 mod memo;
 mod text;
@@ -8,15 +7,15 @@ mod text;
 use super::listing::Session;
 use super::transcript::clean_text;
 use crate::frame::{
-    Footer, FooterLight, Frame, Hint, ListMap, MIN_HEIGHT, MIN_WIDTH, RowMap, SHORT_PICKER_HEIGHT, Style, TWO_PANE_WIDTH, complete_frame,
-    footer_hover, frame_width, new_hint_footer, too_small_frame,
+    Footer, FooterLight, Frame, Hint, MIN_HEIGHT, MIN_WIDTH, SHORT_PICKER_HEIGHT, Style, TWO_PANE_WIDTH, complete_frame, frame_width,
+    new_hint_footer, too_small_frame,
 };
 use crate::layout::{join_panes, limit_line, new_box, viewport};
-use crate::list::{ListRow, new_list_row, row_band_length};
-use crate::theme::{self, Glyphs, glyphs, strip_ctl};
+use crate::list::{ListRow, new_list_row};
+use crate::theme::{Glyphs, glyphs, strip_ctl};
 
 pub use memo::Memo;
-use memo::{Band, memo_key, painter};
+use memo::{memo_key, painter};
 use text::n0;
 pub use text::{exchange, exchange_lines, local_stamp, relative_age};
 
@@ -47,10 +46,6 @@ pub struct PickerView<'a> {
     pub style: Style,
     pub scope: PickerScope,
     pub project_name: &'a str,
-    /// Footer button index under the mouse, -1 none.
-    pub hover: i32,
-    /// List row under the mouse, -1 none.
-    pub hover_row: i32,
 }
 
 /// `Select-ResumableSessions`' rule: not headless and something was asked.
@@ -79,7 +74,6 @@ pub fn prompt_count_text(s: &Session) -> String {
 
 struct RowCtx<'a> {
     index: usize,
-    hover_row: i32,
     scope: PickerScope,
     clock: Clock,
     g: &'a Glyphs,
@@ -127,7 +121,6 @@ fn session_row(it: &Session, row: usize, c: &RowCtx<'_>) -> String {
         width: c.width,
         ascii: c.ascii,
         trailing_space: true,
-        hover: i32::try_from(row).is_ok_and(|r| r == c.hover_row),
         ..ListRow::default()
     })
 }
@@ -228,60 +221,26 @@ impl Preview<'_> {
 struct Built {
     lines: Vec<String>,
     footer: Footer,
-    rows: Vec<(i32, Band)>,
-    map: RowMap,
 }
 
-/// `Get-PickerFrame`, memoised: a frame differing only in its hover repaints those lines.
+/// `Get-PickerFrame`, memoised: an unchanged view reuses the last frame.
 pub fn picker_frame(v: &PickerView<'_>, memo: &mut Memo) -> Frame {
     if v.width < MIN_WIDTH || v.height < MIN_HEIGHT {
         return Frame {
             lines: too_small_frame(v.width, v.height, v.style.ascii),
-            map: RowMap {
-                list: Some(ListMap::default()),
-                ..RowMap::default()
-            },
         };
     }
     let g = glyphs(v.style.ascii);
     let key = memo_key(v);
-    if let Some(f) = memo.hit(key, v, g) {
+    if let Some(f) = memo.hit(key) {
         return f;
     }
     let fw = frame_width(v.width);
     let b = build(v, &g, fw);
-    let light = FooterLight {
-        hover: footer_hover(&b.footer, v.hover),
-        selected: Vec::new(),
-    };
-    let mut map = b.map;
     let paint = painter(g);
-    let lines = complete_frame(&b.lines, &b.footer, fw, v.style, &paint, &light, &mut map);
-    let mut unpainted: Vec<String> = b
-        .lines
-        .iter()
-        .map(|l| l.replace([theme::HOVER_OPEN, theme::HOVER_CLOSE], ""))
-        .collect();
-    let footer_index = unpainted.len();
-    unpainted.extend(
-        b.footer
-            .lines
-            .iter()
-            .map(|fl| limit_line(&theme::add_dim_span_color(&fl.text, false), fw, v.style.ascii)),
-    );
-    *memo = Memo {
-        key,
-        unpainted,
-        painted: lines.clone(),
-        hover_row: v.hover_row,
-        hover: v.hover,
-        rows: b.rows,
-        footer: Some(b.footer),
-        footer_index,
-        width: fw,
-        map: map.clone(),
-    };
-    Frame { lines, map }
+    let lines = complete_frame(&b.lines, &b.footer, fw, v.style, &paint, &FooterLight::default());
+    *memo = Memo { key, lines: lines.clone() };
+    Frame { lines }
 }
 
 fn empty_message(filter: &str, hidden: usize, headless: usize) -> String {
@@ -332,11 +291,6 @@ fn build(v: &PickerView<'_>, g: &Glyphs, fw: usize) -> Built {
         return Built {
             lines: new_box(&[String::new(), msg, String::new()], fw, &title, g, ascii),
             footer,
-            rows: Vec::new(),
-            map: RowMap {
-                list: Some(ListMap::default()),
-                ..RowMap::default()
-            },
         };
     }
     let body_rows = v.height.saturating_sub(3 + footer.lines.len()).max(3);
@@ -344,7 +298,6 @@ fn build(v: &PickerView<'_>, g: &Glyphs, fw: usize) -> Built {
     let (left_width, right_width) = pane_widths(fw, wide);
     let ctx = RowCtx {
         index,
-        hover_row: v.hover_row,
         scope: v.scope,
         clock: v.clock,
         g,
@@ -353,7 +306,6 @@ fn build(v: &PickerView<'_>, g: &Glyphs, fw: usize) -> Built {
     };
     let s = items.get(index).copied().unwrap_or(items[0]);
     let mut list = Vec::new();
-    let mut bands = Vec::new();
     let (preview_rows, list_rows) = if wide {
         (0, body_rows)
     } else {
@@ -362,9 +314,7 @@ fn build(v: &PickerView<'_>, g: &Glyphs, fw: usize) -> Built {
     };
     let (start, visible) = viewport(items.len(), index, list_rows);
     for (i, it) in items.iter().enumerate().skip(start).take(visible) {
-        let row = session_row(it, i, &ctx);
-        bands.push((i, i - start, row_band_length(&row, left_width)));
-        list.push(row);
+        list.push(session_row(it, i, &ctx));
     }
     let pv = Preview {
         s,
@@ -380,34 +330,9 @@ fn build(v: &PickerView<'_>, g: &Glyphs, fw: usize) -> Built {
         body.extend(pv.below(fw, preview_rows));
         body
     };
-    let lines = new_box(&body, fw, &title, g, ascii);
-    let first_row_y = lines.len() - body.len() - 1;
-    let to_i = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
     Built {
-        lines,
+        lines: new_box(&body, fw, &title, g, ascii),
         footer,
-        rows: bands
-            .into_iter()
-            .map(|(i, y, len)| {
-                (
-                    to_i(i),
-                    Band {
-                        y: first_row_y + y,
-                        start: 1,
-                        len,
-                    },
-                )
-            })
-            .collect(),
-        map: RowMap {
-            list: Some(ListMap {
-                first_row_y: to_i(first_row_y),
-                row_count: to_i(visible),
-                start: to_i(start),
-                row_ys: Vec::new(),
-            }),
-            ..RowMap::default()
-        },
     }
 }
 

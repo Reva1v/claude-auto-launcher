@@ -7,8 +7,8 @@ use super::frame::{Clock, Memo, PickerScope, PickerView, matches, picker_frame, 
 use super::listing::Session;
 use crate::frame::{Frame, Style};
 use crate::input::{KeyPress, vk};
+use crate::ui::Term;
 use crate::ui::screen_loop::{Cursor, Flow, Screen};
-use crate::ui::{Hit, Term};
 
 /// The next page of a scope: called with the rows fetched so far and the scope's slugs.
 pub type Fetch<'a> = &'a mut dyn FnMut(usize, &[String]) -> Vec<Session>;
@@ -302,8 +302,6 @@ impl Screen for PickerScreen<'_> {
             style: self.style,
             scope: self.scope,
             project_name: &self.title,
-            hover: self.cursor.hover,
-            hover_row: self.cursor.hover_row,
         };
         let f = picker_frame(&v, &mut memo);
         self.memo = memo;
@@ -356,17 +354,6 @@ impl Screen for PickerScreen<'_> {
         true
     }
 
-    fn wheel(&mut self, delta: i32) -> bool {
-        if delta < 0 {
-            if self.cursor.index > 0 {
-                self.cursor.index -= 1;
-            }
-        } else {
-            self.step_down();
-        }
-        true
-    }
-
     fn enter(&mut self) -> Option<Flow<Picked>> {
         Some(self.chosen(false))
     }
@@ -402,19 +389,6 @@ impl Screen for PickerScreen<'_> {
         }
         self.type_filter(key, term);
         true
-    }
-
-    fn click(&mut self, hit: &Hit) -> Flow<Picked> {
-        if let Hit::ListRow(r) = hit
-            && usize::try_from(*r).is_ok_and(|r| r < self.items.len())
-        {
-            self.cursor.index = *r;
-        }
-        Flow::Continue
-    }
-
-    fn activate(&mut self, _hit: &Hit) -> Option<Flow<Picked>> {
-        self.take(false).map(|p| Flow::Done(Some(p)))
     }
 
     fn log_fields(&self) -> Map<String, Value> {

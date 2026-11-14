@@ -17,7 +17,6 @@ pub(crate) fn four() -> Roster {
             acct("shared", "Cyan", true),
             acct("low", "Blue", false),
         ],
-        true,
         None,
     )
 }
@@ -29,9 +28,9 @@ fn args(r: &Roster, f: impl FnOnce(&mut LaunchState)) -> String {
 }
 
 #[test]
-fn row_order_is_account_remote_action_model_effort_advisor_permission_mode() {
+fn row_order_is_account_action_model_effort_advisor_permission_mode() {
     let names: Vec<&str> = four().rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names.join(","), "Account,Remote,Action,Model,Effort,Advisor,Permission,Mode");
+    assert_eq!(names.join(","), "Account,Action,Model,Effort,Advisor,Permission,Mode");
     assert_eq!(
         four().row(RowName::Account).map(|r| r.values.join(",")),
         Some("work,personal,low".into())
@@ -98,7 +97,7 @@ fn default_pins_opus_when_account_lacks_fable() {
 fn step_wraps_and_skips_hidden_fable() {
     let r = four();
     let mut s = r.new_state();
-    s.row = 3;
+    s.row = 2;
     let none: Vec<String> = Vec::new();
     let labels = DefaultLabels::new();
     let ctx = OptionText::plain(Some(&none), &labels);
@@ -119,7 +118,7 @@ fn folded_twin_takes_the_default_slot_and_stepping_onto_it_stores_the_twin() {
         "low medium default xhigh max ultracode"
     );
     let mut s = r.new_state();
-    s.row = 4;
+    s.row = 3;
     s.effort = "medium".into();
     step_launch_value(&r, &mut s, 1, &ctx);
     assert_eq!(s.effort, "high");
@@ -226,7 +225,7 @@ fn the_action_row_steps_through_project_and_is_never_a_remembered_field() {
     assert_eq!(row.values.join(" "), "new project continue resume worktree");
     assert!(!PROFILE_FIELDS.contains(&RowName::Action));
     let mut s = r.new_state();
-    s.row = 2;
+    s.row = 1;
     let labels = DefaultLabels::new();
     let ctx = OptionText::plain(None, &labels);
     step_launch_value(&r, &mut s, 1, &ctx);

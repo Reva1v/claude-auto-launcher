@@ -11,10 +11,7 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 
 use super::install::{InstallInfo, Pruned};
 use crate::config::MaintenanceAction;
-use crate::frame::{
-    FooterLight, Frame, Hint, MIN_HEIGHT, MIN_WIDTH, RowMap, Style, complete_frame, footer_hover, frame_width, new_hint_footer,
-    too_small_frame,
-};
+use crate::frame::{FooterLight, Frame, Hint, MIN_HEIGHT, MIN_WIDTH, Style, complete_frame, frame_width, new_hint_footer, too_small_frame};
 use crate::input::{KeyPress, is_hotkey_exact};
 use crate::layout::{new_box, split_output_lines};
 use crate::theme::{glyphs, strip_ctl};
@@ -118,20 +115,18 @@ fn prefix16(hash: Option<&str>, none: &str) -> String {
     hash.map_or_else(|| none.to_owned(), |h| h.chars().take(16).collect())
 }
 
-/// `Get-MaintenanceFrame`. `hover` is a clickable footer-button index, -1 for none.
+/// `Get-MaintenanceFrame`.
 pub(crate) fn maintenance_frame(
     info: &InstallInfo,
     size: (usize, usize),
     status: &str,
     style: Style,
     actions: &[MaintenanceAction],
-    hover: i32,
 ) -> Frame {
     let (width, height) = size;
     if width < MIN_WIDTH || height < MIN_HEIGHT {
         return Frame {
             lines: too_small_frame(width, height, style.ascii),
-            map: RowMap::default(),
         };
     }
     let g = glyphs(style.ascii);
@@ -156,10 +151,6 @@ pub(crate) fn maintenance_frame(
     }
     hints.push(Hint::key("esc", "back", "Escape"));
     let footer = new_hint_footer(&hints, &g, fw, !style.color);
-    let light = FooterLight {
-        hover: footer_hover(&footer, hover),
-        selected: Vec::new(),
-    };
     let mut body = vec![
         format!("  installed   {}", strip_ctl(&info.bin_path)),
         format!("  hash        {}", prefix16(info.installed_hash.as_deref(), "missing")),
@@ -173,7 +164,7 @@ pub(crate) fn maintenance_frame(
         // fills the terminal exactly scrolls the alternate buffer by one.
         let room = height.saturating_sub(10 + footer.lines.len()).max(1);
         body.push(String::new());
-        let clean = status.replace(['\u{1}', '\u{2}', '\u{4}', '\u{5}'], "");
+        let clean = status.replace(['\u{1}', '\u{2}'], "");
         body.extend(
             split_output_lines(&clean, box_width.saturating_sub(4), room)
                 .into_iter()
@@ -181,10 +172,9 @@ pub(crate) fn maintenance_frame(
         );
     }
     let lines = new_box(&body, box_width, "maintenance", &g, style.ascii);
-    let mut map = RowMap::default();
     let painter = |l: &str, e: bool| crate::list::add_picker_color(l, e, &g);
-    let lines = complete_frame(&lines, &footer, fw, style, &painter, &light, &mut map);
-    Frame { lines, map }
+    let lines = complete_frame(&lines, &footer, fw, style, &painter, &FooterLight::default());
+    Frame { lines }
 }
 
 /// What the screen's keys do to the machine; the seam that keeps tests off the real install.
@@ -244,7 +234,7 @@ impl<'a> MaintScreen<'a> {
     fn paint_running(&mut self, term: &mut dyn Term, text: String) {
         self.status = text;
         let size = term.size();
-        let f = maintenance_frame(&self.info, size, &self.status, self.style, self.actions, self.cursor.hover);
+        let f = maintenance_frame(&self.info, size, &self.status, self.style, self.actions);
         term.paint(&f.lines);
     }
 
@@ -315,7 +305,7 @@ impl Screen for MaintScreen<'_> {
 
     fn draw(&mut self, size: (usize, usize)) -> Frame {
         self.info = self.ops.info();
-        maintenance_frame(&self.info, size, &self.status, self.style, self.actions, self.cursor.hover)
+        maintenance_frame(&self.info, size, &self.status, self.style, self.actions)
     }
 
     /// Every key passes here first: the confirm bookkeeping, then the built-in keys and the

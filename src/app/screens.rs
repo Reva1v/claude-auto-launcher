@@ -54,10 +54,8 @@ pub(super) fn run_ui(run: &Run, input_redirected: bool, output_redirected: bool)
             PreviewTerm::new(parse_preview_size(var("CLAUDE_AUTO_PREVIEW_SIZE").as_deref()), keys, false).with_logger(run.logger.clone()),
         )
     } else {
-        // (local) Keyboard only on this machine: CLAUDE_AUTO_MOUSE=1 arms the mouse again.
-        let mouse = var("CLAUDE_AUTO_MOUSE").as_deref() == Some("1") && var("CLAUDE_AUTO_NO_MOUSE").as_deref() != Some("1");
         let trace = (var("CLAUDE_AUTO_INPUT_TRACE").as_deref() == Some("1")).then(|| trace_path(&run.ctx));
-        let Some(input) = ConsoleInput::open(mouse, output_redirected, trace) else {
+        let Some(input) = ConsoleInput::open(trace) else {
             return Ok(UiEnd::NoConsole);
         };
         let alt = !output_redirected && !input_redirected;
@@ -316,7 +314,7 @@ pub(super) fn confirm_held(term: &mut dyn Term, holder: Option<&str>, style: Sty
             }
             Event::Key(k) if k.is(vk::ENTER) => return Ok(true),
             Event::Key(k) if k.is(vk::ESCAPE) || k.is_ctrl(vk::C) => return Ok(false),
-            Event::Key(_) | Event::Mouse(_) => {}
+            Event::Key(_) => {}
         }
     }
 }

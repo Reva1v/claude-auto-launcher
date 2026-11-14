@@ -103,7 +103,7 @@ fn available<'a>(limits: &'a Limits, account: &str) -> Option<&'a [String]> {
 }
 
 /// Checks the request against what the screen would have allowed on this account and builds the
-/// state the launch reads. The rows that are not asked for (`remote`) stay as remembered.
+/// state the launch reads.
 pub fn resolve_run(req: &RunRequest, roster: &Roster, limits: &Limits, prefs_file: &Prefs) -> Result<LaunchState, String> {
     let account = roster
         .row(RowName::Account)
@@ -145,10 +145,9 @@ fn row_json(roster: &Roster, row: &RowDef) -> Value {
     json!({ "name": row.label, "label": row.label, "values": values })
 }
 
-/// The rows a phone can set, in screen order: the account is chosen separately, and the bridge row is
-/// managed on the PC only.
+/// The rows a phone can set, in screen order: the account is chosen separately.
 fn phone_rows(roster: &Roster) -> impl Iterator<Item = &RowDef> {
-    roster.rows.iter().filter(|r| !matches!(r.name, RowName::Account | RowName::Remote))
+    roster.rows.iter().filter(|r| r.name != RowName::Account)
 }
 
 /// Row -> the values of the row this account does not offer.
@@ -178,7 +177,7 @@ fn default_labels_json(roster: &Roster, have: Option<&[String]>, labels: Option<
 }
 
 /// The remembered rows as the screen would restore them. A profile with nothing the phone can use is
-/// no data; `remote` is not among them, it is the PC's.
+/// no data.
 fn prefs_json(roster: &Roster, prefs_file: &Prefs, account: &str, have: Option<&[String]>) -> Map<String, Value> {
     let mut state = prefs::account_state(prefs_file, account, roster);
     availability_snap(&mut state, have);
@@ -223,44 +222,10 @@ pub fn options_json(
     json!({ "launcher": "claude-auto", "version": version, "rows": rows, "accounts": listed })
 }
 
-/// What the launch does to the bridge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BridgeStep {
-    Leave,
-    Ensure,
-    Stop,
-}
-
-/// Does this launch want the bridge up. A phone launch came through that bridge: a remembered `off`
-/// obeyed here would cut the phone off from the session it just started.
-pub fn remote_wanted(feature_on: bool, saved_row: &str, phone: bool) -> bool {
-    feature_on && (phone || saved_row != "off")
-}
-
 /// Is this launch's choice remembered for the next one. The phone's pick is for that one session, by
 /// the owner's decision: saved, the next launch on the PC would quietly start on it.
 pub const fn saves_choice(preview: bool, phone: bool) -> bool {
     !preview && !phone
-}
-
-/// Where the launch came from, as far as the bridge cares.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LaunchSource {
-    ScreenOrBare,
-    /// `-p`, a script: leaves the bridge alone.
-    WithArguments,
-    Phone,
-}
-
-/// A phone launch only ever raises the bridge, whatever else was decided.
-pub fn bridge_step(feature_on: bool, remote_on: bool, source: LaunchSource) -> BridgeStep {
-    if !feature_on || source == LaunchSource::WithArguments {
-        BridgeStep::Leave
-    } else if source == LaunchSource::Phone || remote_on {
-        BridgeStep::Ensure
-    } else {
-        BridgeStep::Stop
-    }
 }
 
 #[cfg(test)]

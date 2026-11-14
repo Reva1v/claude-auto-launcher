@@ -12,17 +12,7 @@ pub use roster::{Account, parse_roster};
 
 /// Distinct on purpose: two accounts sharing a colour is the confusion a tint exists to prevent.
 pub const ALLOWED_TINTS: [&str; 6] = ["Green", "Magenta", "Cyan", "Blue", "Yellow", "Red"];
-const ALLOWED_RIDER_MODES: [&str; 3] = ["auto", "on", "off"];
-const KNOWN_KEYS: [&str; 8] = [
-    "accounts",
-    "sharing",
-    "remote",
-    "riderMcp",
-    "extraMcpConfigs",
-    "secretsRoot",
-    "launchHooks",
-    "maintenanceActions",
-];
+const KNOWN_KEYS: [&str; 5] = ["accounts", "extraMcpConfigs", "secretsRoot", "launchHooks", "maintenanceActions"];
 const RESERVED_ACTION_KEYS: [&str; 5] = ["u", "r", "d", "m", "p"];
 
 /// Where `~` and relative paths resolve: the home directory and the launch directory.
@@ -133,21 +123,10 @@ pub struct MaintenanceAction {
     pub confirm_twice: bool,
 }
 
-/// `riderMcp`: auto, on or off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RiderMcp {
-    Auto,
-    On,
-    Off,
-}
-
 /// The whole launcher configuration after validation.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub accounts: Vec<Account>,
-    pub sharing: bool,
-    pub remote: bool,
-    pub rider_mcp: RiderMcp,
     pub extra_mcp_configs: Vec<String>,
     pub secrets_root: String,
     /// Top-level entries run at the same time; the paths inside one entry run in order.
@@ -162,9 +141,6 @@ impl Config {
         let home = ctx.home.to_string_lossy();
         Self {
             accounts: vec![default_account(ctx)],
-            sharing: false,
-            remote: false,
-            rider_mcp: RiderMcp::Auto,
             extra_mcp_configs: vec![format!("{home}\\.claude\\mcp-shared.json")],
             secrets_root: format!("{home}\\.claude-secrets"),
             launch_hooks: Vec::new(),
@@ -331,30 +307,6 @@ pub fn parse_config(text: &str, path: &str, ctx: &PathCtx) -> Config {
             cfg.warnings.extend(w);
         }
     }
-    if let Some(v) = present("sharing") {
-        let (b, w) = to_bool(Some(v), cfg.sharing, "sharing");
-        cfg.sharing = b;
-        cfg.warnings.extend(w);
-    }
-    if let Some(v) = present("remote") {
-        let (b, w) = to_bool(Some(v), cfg.remote, "remote");
-        cfg.remote = b;
-        cfg.warnings.extend(w);
-    }
-    if let Some(v) = present("riderMcp") {
-        let mode = ps_str(v).to_lowercase();
-        cfg.rider_mcp = match mode.as_str() {
-            "auto" => RiderMcp::Auto,
-            "on" => RiderMcp::On,
-            "off" => RiderMcp::Off,
-            _ => {
-                cfg.warnings
-                    .push(format!("riderMcp '{}' is not auto/on/off; using auto", ps_str(v)));
-                RiderMcp::Auto
-            }
-        };
-        debug_assert!(ALLOWED_RIDER_MODES.len() == 3, "the three rider modes");
-    }
     if let Some(v) = present("extraMcpConfigs") {
         cfg.extra_mcp_configs = path_list(v, "extraMcpConfigs", ctx, &mut cfg.warnings);
     }
@@ -375,10 +327,6 @@ pub fn parse_config(text: &str, path: &str, ctx: &PathCtx) -> Config {
         let (actions, w) = parse_actions(v, ctx);
         cfg.maintenance_actions = actions;
         cfg.warnings.extend(w);
-    }
-    if cfg.sharing && cfg.accounts.len() < 2 {
-        cfg.sharing = false;
-        cfg.warnings.push("sharing needs at least two accounts; off".into());
     }
     cfg
 }

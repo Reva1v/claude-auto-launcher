@@ -1,5 +1,5 @@
 //! The launch, in the order `claude-auto.ps1` runs it: argv pass-through, config, log, the UI
-//! (launch screen -> project screen -> picker), profile, secrets, sharing, hooks, MCP, exec.
+//! (launch screen -> project screen -> picker), profile, secrets, hooks, MCP, exec.
 
 mod headless;
 mod prompts;
@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 use crate::config::{self, Config, PathCtx};
 use crate::launch::screen::LaunchView;
 use crate::launch::{LaunchState, Roster, launch_args};
-use crate::launcher_api::{self, BridgeStep, LaunchSource};
+use crate::launcher_api;
 use crate::log::{self, Logger};
 use crate::log_data;
 use crate::out::{self, Fg};
 use crate::prefs;
 use crate::timing::{self, SpanId, Timings};
 use crate::types::ChildEnv;
-use crate::{env, invocation, remote, sys};
+use crate::{env, invocation, sys};
 
 use prompts::fallback_prompts;
 pub use prompts::{account_prefixes, resolve_account_answer};
@@ -112,7 +112,7 @@ pub fn run(args: Vec<String>) -> i32 {
         config::read_config(&config::config_path(&ctx, var("CLAUDE_AUTO_CONFIG").as_deref()), &ctx)
     };
     let canonical = cfg.canonical().map(|a| (a.key.clone(), a.root.clone()));
-    let roster = Roster::new(&cfg.accounts, cfg.remote, canonical.as_ref().map(|(k, _)| k.as_str()));
+    let roster = Roster::new(&cfg.accounts, canonical.as_ref().map(|(k, _)| k.as_str()));
     if wants_options {
         // stderr: stdout is the one line of JSON the bridge parses.
         for w in &cfg.warnings {
@@ -233,7 +233,6 @@ fn launch(run: &Run) -> i32 {
         use_ui = false;
     }
     let mut choice = run.roster.default_account().to_owned();
-    let mut remote_on = run.cfg.remote;
     if use_ui {
         let ui_span = run.logger.timings.begin(&["ui"]);
         let ended = run_ui(run, input_redirected, output_redirected);
@@ -254,7 +253,7 @@ fn launch(run: &Run) -> i32 {
             }
             Ok(UiEnd::NoConsole) => {
                 use_ui = false;
-                fallback_prompts(run, &mut choice, &mut remote_on);
+                fallback_prompts(run, &mut choice);
             }
             Err(e) => {
                 run.logger.write(
@@ -266,7 +265,7 @@ fn launch(run: &Run) -> i32 {
             }
         }
     } else if !phone && !input_redirected && run.args.is_empty() {
-        fallback_prompts(run, &mut choice, &mut remote_on);
+        fallback_prompts(run, &mut choice);
     }
 
     let mut child = ChildEnv::default();
@@ -285,13 +284,11 @@ fn launch(run: &Run) -> i32 {
             child.set("CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1");
         }
         choice.clone_from(&o.state.account);
-        remote_on = remote_on && launcher_api::remote_wanted(run.cfg.remote, &o.state.remote, phone);
         if !run.preview {
             run.logger.write(
                 "ui",
                 log_data! {
                     "ms" => ms(run), "account" => choice, "action" => o.state.action,
-                    "remote" => run.cfg.remote.then(|| o.state.remote.clone()),
                     "effort" => o.state.effort, "advisor" => o.state.advisor,
                     "resumeId" => o.resume_id, "fork" => o.fork, "restored" => o.restored, "saved" => saved,
                     "launchedFrom" => run.ctx.cwd.to_string_lossy(), "project" => o.state.project,
@@ -305,7 +302,7 @@ fn launch(run: &Run) -> i32 {
 
     let tm = &run.logger.timings;
     let prep = tm.begin(&["prepare"]);
-    if let Err(e) = env::set_profile(&run.cfg, &choice, run.preview, &mut child) {
+    if let Err(e) = env::set_profile(&run.cfg, &choice, &mut child) {
         out::line(&format!("  {e}"), Fg::Red);
         return 1;
     }
@@ -338,17 +335,13 @@ fn launch(run: &Run) -> i32 {
         let cwd = std::env::current_dir().unwrap_or_else(|_| run.ctx.cwd.clone());
         env::import_project_secrets(&cwd, &run.cfg.secrets_root, &mut child);
     }
-    {
-        let _s = tm.scope(&["sharing"]);
-        env::repair_shared_profiles(&run.cfg, run.preview);
-    }
     if !run.preview {
         let _s = tm.scope(&["hooks"]);
         env::run_launch_hooks_with_env(&run.cfg.launch_hooks, &child, tm);
     }
     let mcp = {
         let _s = tm.scope(&["mcp"]);
-        env::mcp_config_paths(&run.cfg, run.preview)
+        env::mcp_config_paths(&run.cfg)
     };
     let resolved = {
         let _s = tm.scope(&["resolve claude"]);
@@ -402,31 +395,14 @@ fn launch(run: &Run) -> i32 {
         if let Some(p) = &run.phone {
             out::line(&format!("project            : {}", p.project()), Fg::Plain);
         }
-        preview_summary(&choice, &child, remote_on, &launch_argv, &claude, &argv);
+        preview_summary(&choice, &child, &launch_argv, &claude, &argv);
         return 0;
-    }
-    // (local) The bridge serves every live session, so the row switches it for all of them; a launch
-    // with arguments (`-p`, a script) leaves it alone, and a launch from the phone only raises it.
-    let source = if phone {
-        LaunchSource::Phone
-    } else if use_ui || launch_argv.is_empty() {
-        LaunchSource::ScreenOrBare
-    } else {
-        LaunchSource::WithArguments
-    };
-    let status = match launcher_api::bridge_step(run.cfg.remote, remote_on, source) {
-        BridgeStep::Leave => None,
-        BridgeStep::Ensure => remote::ensure_bridge(),
-        BridgeStep::Stop => remote::stop_bridge(),
-    };
-    if let Some(status) = status {
-        out::line(&format!("  remote: {status}"), Fg::DarkGray);
     }
     run.logger.write(
         "decision",
         log_data! {
             "via" => "claude", "exe" => claude.to_string_lossy(), "account" => choice, "useUi" => use_ui,
-            "remote" => remote_on, "mcpConfigs" => mcp, "argv" => argv, "ms" => ms(run),
+            "mcpConfigs" => mcp, "argv" => argv, "ms" => ms(run),
         },
     );
     let code = match invocation::run_child(&claude, &argv, &child, Some((&run.logger, run.process))) {
@@ -450,8 +426,7 @@ fn preview_banner(title: &str) {
     );
 }
 
-fn preview_summary(choice: &str, child: &ChildEnv, remote: bool, launch_argv: &[String], claude: &Path, argv: &[String]) {
-    let ps_bool = |b: bool| if b { "True" } else { "False" };
+fn preview_summary(choice: &str, child: &ChildEnv, launch_argv: &[String], claude: &Path, argv: &[String]) {
     out::line("", Fg::Plain);
     out::line("--- preview, nothing launched ---", Fg::Cyan);
     out::line(&format!("account            : {choice}"), Fg::Plain);
@@ -459,7 +434,6 @@ fn preview_summary(choice: &str, child: &ChildEnv, remote: bool, launch_argv: &[
         &format!("CLAUDE_CONFIG_DIR  : {}", child.effective("CLAUDE_CONFIG_DIR").unwrap_or_default()),
         Fg::Plain,
     );
-    out::line(&format!("remote             : {}", ps_bool(remote)), Fg::Plain);
     let advisor = if child.effective("CLAUDE_CODE_DISABLE_ADVISOR_TOOL").as_deref() == Some("1") {
         "disabled (CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1)"
     } else {

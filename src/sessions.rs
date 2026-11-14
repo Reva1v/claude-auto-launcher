@@ -36,12 +36,8 @@ pub struct PickedSession {
     pub transfer: Option<Transfer>,
 }
 
-/// (local) Every other account's projects store, for the picker. With `sharing` on all accounts
-/// read one root, so there is nothing else to fold in.
+/// (local) Every other account's projects store, for the picker.
 pub fn other_stores(cfg: &Config, account: &str) -> Vec<OtherStore> {
-    if cfg.sharing {
-        return Vec::new();
-    }
     cfg.accounts
         .iter()
         .filter(|a| !a.key.eq_ignore_ascii_case(account))
@@ -65,15 +61,8 @@ pub struct PickerRequest<'a> {
     pub preview: bool,
 }
 
-/// `Get-SessionsRoot` with its inputs explicit: sharing on = one root for every account (the
-/// `CLAUDE_AUTO_PROJECTS_ROOT` override, else `~\.claude\projects`); off = the account's own.
-pub fn sessions_root_from(cfg: &Config, account: &str, projects_override: Option<&str>, home: &Path) -> PathBuf {
-    if cfg.sharing {
-        return match projects_override {
-            Some(o) if !o.is_empty() => PathBuf::from(o),
-            _ => home.join(".claude").join("projects"),
-        };
-    }
+/// `Get-SessionsRoot` with its inputs explicit: the account's own `projects`.
+pub fn sessions_root_from(cfg: &Config, account: &str, home: &Path) -> PathBuf {
     // An unknown account (PowerShell throws) degrades to the canonical root: the launch goes on.
     cfg.accounts
         .iter()
@@ -84,8 +73,7 @@ pub fn sessions_root_from(cfg: &Config, account: &str, projects_override: Option
 
 /// `Get-SessionsRoot`.
 pub fn sessions_root(cfg: &Config, account: &str) -> PathBuf {
-    let over = std::env::var("CLAUDE_AUTO_PROJECTS_ROOT").ok();
-    sessions_root_from(cfg, account, over.as_deref(), &PathCtx::from_env().home)
+    sessions_root_from(cfg, account, &PathCtx::from_env().home)
 }
 
 fn clock_now() -> Clock {
@@ -151,7 +139,7 @@ mod tests {
     use super::*;
     use crate::config::Account;
 
-    fn cfg(sharing: bool) -> Config {
+    fn cfg() -> Config {
         let ctx = PathCtx {
             home: PathBuf::from(r"C:\Users\x"),
             cwd: PathBuf::from(r"C:\"),
@@ -165,34 +153,25 @@ mod tests {
             hidden: false,
             canonical: false,
         });
-        c.sharing = sharing;
         c
     }
 
     #[test]
-    fn sharing_reads_one_root_and_off_reads_the_accounts_own() {
+    fn each_account_reads_its_own_root() {
         let home = Path::new(r"C:\Users\x");
         assert_eq!(
-            sessions_root_from(&cfg(true), "second", None, home),
-            home.join(".claude").join("projects")
-        );
-        assert_eq!(
-            sessions_root_from(&cfg(true), "second", Some(r"D:\over"), home),
-            PathBuf::from(r"D:\over")
-        );
-        assert_eq!(
-            sessions_root_from(&cfg(false), "second", Some(r"D:\over"), home),
+            sessions_root_from(&cfg(), "second", home),
             PathBuf::from(r"C:\roots\second\projects")
         );
         assert_eq!(
-            sessions_root_from(&cfg(false), "nope", None, home),
+            sessions_root_from(&cfg(), "nope", home),
             PathBuf::from(r"C:\Users\x\.claude\projects"),
             "an unknown account degrades to the canonical root"
         );
     }
 
     #[test]
-    fn sharing_off_lists_and_caches_per_account() {
+    fn lists_and_caches_per_account() {
         let base = std::env::temp_dir().join(format!("cars-w1-root-{}", std::process::id()));
         let second = base
             .join("second")

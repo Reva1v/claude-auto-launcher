@@ -1,10 +1,8 @@
-#![expect(clippy::many_single_char_names, reason = "short fixture names")]
-
 use super::*;
-use crate::input::{Event, MouseEvent};
+use crate::input::Event;
 use crate::projects::registry::tests::Tree;
 use crate::projects::select::tests::proj;
-use crate::ui::{Activation, PreviewTerm};
+use crate::ui::PreviewTerm;
 use std::collections::VecDeque;
 
 /// Scripted events, a fixed size, a canned answer for the free path, and every frame kept.
@@ -25,17 +23,8 @@ impl Term for Script {
     fn wait(&mut self, _s: (usize, usize)) -> Result<Event, UiStop> {
         self.q.pop_front().ok_or(UiStop::KeysExhausted)
     }
-    fn window_top(&mut self) -> i32 {
-        0
-    }
-    fn input_pending(&mut self) -> bool {
-        false
-    }
     fn record_time(&self) -> Option<u64> {
         None
-    }
-    fn last_activation(&mut self) -> &mut Option<Activation> {
-        self.inner.last_activation()
     }
     fn drain(&mut self) {}
     fn logger(&self) -> &crate::log::Logger {
@@ -53,17 +42,6 @@ fn key(k: &str) -> Event {
 
 fn keys(ks: &[&str]) -> Vec<Event> {
     ks.iter().map(|k| key(k)).collect()
-}
-
-fn mouse(x: i32, y: i32, left: bool, is_move: bool) -> Event {
-    Event::Mouse(MouseEvent {
-        x,
-        y,
-        left,
-        buttons: u32::from(left),
-        is_move,
-        ..MouseEvent::default()
-    })
 }
 
 struct Fx {
@@ -144,14 +122,6 @@ fn debug_mode_draws_the_project_screen_exactly_as_off() {
 
 fn drive(f: &Fx, ks: &[&str]) -> Option<ProjectChoice> {
     drive_with(&f.projects, &f.cwd, "new", keys(ks), "").0
-}
-
-/// The map of the frame the screen opens on.
-fn opening_map(f: &Fx) -> crate::frame::RowMap {
-    let c = clock;
-    let mut s = ProjectScreen::new(&f.projects, &f.cwd, "new", Style { color: false, ascii: true }, &c);
-    s.before();
-    s.draw((80, 24)).map
 }
 
 #[test]
@@ -332,134 +302,8 @@ fn down_stops_at_the_free_path_row() {
 }
 
 #[test]
-fn mouse_click_moves_second_click_commits_and_values_walk() {
+fn ctrl_c_and_an_uppercase_hotkey() {
     let f = fx();
-    let map = opening_map(&f);
-    let ys = map.list.clone().unwrap().row_ys;
-    let (one, _) = drive_with(&f.projects, &f.cwd, "new", vec![mouse(4, ys[1], true, false), key("Escape")], "");
-    assert!(one.is_none(), "one click starts nothing");
-    let moved = drive_with(&f.projects, &f.cwd, "new", vec![mouse(4, ys[1], true, false), key("Enter")], "")
-        .0
-        .unwrap();
-    assert_eq!(moved.path, f.alpha);
-    let twice = drive_with(
-        &f.projects,
-        &f.cwd,
-        "new",
-        vec![mouse(4, ys[1], true, false), mouse(4, ys[1], true, false), key("Escape")],
-        "",
-    )
-    .0
-    .unwrap();
-    assert_eq!((twice.path.as_str(), twice.how.as_str()), (f.alpha.as_str(), "mouse"));
-    let after_gap = drive_with(&f.projects, &f.cwd, "new", vec![mouse(4, ys[2], true, false), key("Enter")], "")
-        .0
-        .unwrap();
-    assert_eq!(after_gap.path, f.beta, "the gap is not hit-testable");
-    let a = map.action.unwrap();
-    let pick = |x: i32| {
-        drive_with(&f.projects, &f.cwd, "new", vec![mouse(x, a.y, true, false), key("Enter")], "")
-            .0
-            .unwrap()
-    };
-    let cont = pick(a.cells[1].start);
-    assert_eq!((cont.action.as_str(), cont.path.as_str()), ("continue", f.cwd.as_str()));
-    assert_eq!(pick(a.cells[3].end).action, "worktree");
-    assert_eq!(pick(1).action, "new", "between the cells changes nothing");
-    let detail = drive_with(&f.projects, &f.cwd, "new", vec![mouse(4, a.y - 1, true, false), key("Enter")], "")
-        .0
-        .unwrap();
-    assert_eq!(detail.path, f.cwd, "the detail line is inert");
-    let committed = drive_with(
-        &f.projects,
-        &f.cwd,
-        "new",
-        vec![
-            key("RightArrow"),
-            mouse(4, ys[1], true, false),
-            mouse(4, ys[1], true, false),
-            key("Escape"),
-        ],
-        "",
-    )
-    .0
-    .unwrap();
-    assert_eq!((committed.action.as_str(), committed.path.as_str()), ("continue", f.alpha.as_str()));
-}
-
-#[test]
-fn hover_paints_never_selects_and_a_notice_outlives_the_mouse() {
-    let f = fx();
-    let map = opening_map(&f);
-    let ys = map.list.clone().unwrap().row_ys;
-    let p = drive_with(&f.projects, &f.cwd, "new", vec![mouse(3, ys[2], false, true), key("Enter")], "")
-        .0
-        .unwrap();
-    assert_eq!(p.path, f.cwd, "hover leaves the cursor");
-    let (_, t) = drive_with(
-        &f.projects,
-        &f.cwd,
-        "new",
-        vec![mouse(3, ys[0], false, true), mouse(4, ys[0], false, true), key("Escape")],
-        "",
-    );
-    assert_eq!(t.inner.frames.unwrap().len(), 2, "a second identical move draws nothing");
-    let a = map.action.unwrap();
-    let (_, t2) = drive_with(
-        &f.projects,
-        &f.cwd,
-        "new",
-        vec![mouse(3, a.y, false, true), mouse(4, a.y, false, true), key("Escape")],
-        "",
-    );
-    assert_eq!(
-        t2.inner.frames.unwrap().len(),
-        1,
-        "the action row outside a value is no hover change"
-    );
-    let fy = map.footer_y.unwrap();
-    let c = map.footer.iter().find(|s| s.ch == Some('c')).unwrap();
-    let events = vec![
-        key("s"),
-        key("s"),
-        key("s"),
-        key("Enter"),
-        mouse(c.start, fy + i32::try_from(c.line).unwrap(), false, true),
-        key("w"),
-        key("Escape"),
-    ];
-    let (_, t3) = drive_with(&f.projects, &f.cwd, "new", events, r"C:\bogus-notice-persists-9f3a");
-    let frames: Vec<String> = t3.inner.frames.unwrap().iter().map(|l| l.join("\n")).collect();
-    let n = frames.len();
-    assert!(
-        frames[n - 3].contains("path not found") && frames[n - 2].contains("path not found"),
-        "a move keeps it"
-    );
-    assert!(!frames[n - 1].contains("path not found"), "the next key clears it");
-}
-
-#[test]
-fn wheel_ctrl_c_and_an_uppercase_hotkey() {
-    let f = fx();
-    let down = Event::Mouse(MouseEvent {
-        wheel: -128,
-        ..MouseEvent::default()
-    });
-    let up = Event::Mouse(MouseEvent {
-        wheel: 128,
-        ..MouseEvent::default()
-    });
-    assert_eq!(
-        drive_with(&f.projects, &f.cwd, "new", vec![down, key("Enter")], "").0.unwrap().path,
-        f.alpha
-    );
-    assert_eq!(
-        drive_with(&f.projects, &f.cwd, "new", vec![down, up, key("Enter")], "")
-            .0
-            .unwrap()
-            .path,
-        f.cwd
-    );
     let ctrl_c = KeyPress {
         vk: vk::C,
         ctrl: true,

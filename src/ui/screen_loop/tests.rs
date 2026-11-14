@@ -1,12 +1,10 @@
 use super::*;
-use crate::frame::{CellSpan, FooterSpan, ListMap};
 use crate::ui::PreviewTerm;
 
-/// A list of `n` rows; Enter and an activation return the index.
+/// A list of `n` rows; Enter returns the index.
 struct List {
     c: Cursor,
     n: i32,
-    acts: usize,
 }
 
 impl Screen for List {
@@ -18,36 +16,8 @@ impl Screen for List {
         &mut self.c
     }
     fn draw(&mut self, _size: (usize, usize)) -> Frame {
-        let footer = vec![FooterSpan {
-            start: 2,
-            end: 8,
-            key_start: 2,
-            key_end: 4,
-            key: "Enter".into(),
-            ch: None,
-            line: 0,
-        }];
         Frame {
             lines: vec![String::new(); 10],
-            map: RowMap {
-                list: Some(ListMap {
-                    first_row_y: 1,
-                    row_count: self.n,
-                    start: 0,
-                    row_ys: Vec::new(),
-                }),
-                footer_y: Some(8),
-                footer,
-                action: Some(crate::frame::ActionHit {
-                    y: 0,
-                    cells: vec![CellSpan {
-                        start: 0,
-                        end: 3,
-                        value: "new".into(),
-                    }],
-                }),
-                ..RowMap::default()
-            },
         }
     }
     fn rows(&self) -> Option<i32> {
@@ -56,19 +26,9 @@ impl Screen for List {
     fn enter(&mut self) -> Option<Flow<i32>> {
         Some(Flow::Done(Some(self.c.index)))
     }
-    fn click(&mut self, hit: &Hit) -> Flow<i32> {
-        if let Hit::ListRow(r) = hit {
-            self.c.index = *r;
-        }
-        Flow::Continue
-    }
-    fn activate(&mut self, _hit: &Hit) -> Option<Flow<i32>> {
-        self.acts += 1;
-        Some(Flow::Continue)
-    }
 }
 
-/// Scripted events, mouse included.
+/// Scripted events.
 struct Events {
     inner: PreviewTerm,
     q: std::collections::VecDeque<Event>,
@@ -84,17 +44,8 @@ impl Term for Events {
     fn wait(&mut self, _s: (usize, usize)) -> Result<Event, UiStop> {
         self.q.pop_front().ok_or(UiStop::KeysExhausted)
     }
-    fn window_top(&mut self) -> i32 {
-        0
-    }
-    fn input_pending(&mut self) -> bool {
-        false
-    }
     fn record_time(&self) -> Option<u64> {
         Some(1000)
-    }
-    fn last_activation(&mut self) -> &mut Option<Activation> {
-        self.inner.last_activation()
     }
     fn drain(&mut self) {}
     fn logger(&self) -> &crate::log::Logger {
@@ -112,23 +63,9 @@ fn term(events: Vec<Event>) -> Events {
     }
 }
 
-fn click(x: i32, y: i32) -> Event {
-    Event::Mouse(MouseEvent {
-        x,
-        y,
-        left: true,
-        buttons: 1,
-        ..MouseEvent::default()
-    })
-}
-
 #[test]
 fn arrows_and_wasd_move_then_enter_returns() {
-    let mut s = List {
-        c: Cursor::at(0),
-        n: 3,
-        acts: 0,
-    };
+    let mut s = List { c: Cursor::at(0), n: 3 };
     let mut t = term(vec![
         Event::Key(KeyPress::named(vk::DOWN)),
         Event::Key(KeyPress::char('s')),
@@ -141,11 +78,7 @@ fn arrows_and_wasd_move_then_enter_returns() {
 
 #[test]
 fn escape_and_ctrl_c_cancel() {
-    let mut s = List {
-        c: Cursor::at(0),
-        n: 3,
-        acts: 0,
-    };
+    let mut s = List { c: Cursor::at(0), n: 3 };
     assert_eq!(run(&mut s, &mut term(vec![Event::Key(KeyPress::named(vk::ESCAPE))])), Ok(None));
     let ctrl_c = KeyPress {
         vk: vk::C,
@@ -157,263 +90,9 @@ fn escape_and_ctrl_c_cancel() {
 }
 
 #[test]
-fn hover_paints_but_never_selects() {
-    let mut s = List {
-        c: Cursor::at(0),
-        n: 3,
-        acts: 0,
-    };
-    let mv = Event::Mouse(MouseEvent {
-        x: 5,
-        y: 3,
-        is_move: true,
-        ..MouseEvent::default()
-    });
-    let mut t = term(vec![mv, Event::Key(KeyPress::named(vk::ENTER))]);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(0)));
-    assert_eq!(s.c.hover_row, 2);
-}
-
-#[test]
-fn click_selects_second_click_activates_twin_is_swallowed() {
-    let mut s = List {
-        c: Cursor::at(0),
-        n: 3,
-        acts: 0,
-    };
-    let mut t = term(vec![click(5, 2), click(5, 2), click(5, 2), Event::Key(KeyPress::named(vk::ENTER))]);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(1)));
-    assert_eq!(s.acts, 1, "the third record of one gesture does not act again");
-}
-
-#[test]
-fn footer_click_becomes_its_key() {
-    let mut s = List {
-        c: Cursor::at(2),
-        n: 3,
-        acts: 0,
-    };
-    let mut t = term(vec![click(3, 8)]);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(2)));
-}
-
-#[test]
-fn wheel_moves_the_cursor_clamped() {
-    let mut s = List {
-        c: Cursor::at(0),
-        n: 3,
-        acts: 0,
-    };
-    let down = Event::Mouse(MouseEvent {
-        wheel: -128,
-        ..MouseEvent::default()
-    });
-    let mut t = term(vec![down, down, down, Event::Key(KeyPress::named(vk::ENTER))]);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(2)));
-}
-
-#[test]
 fn exhausted_script_is_an_error() {
-    let mut s = List {
-        c: Cursor::at(0),
-        n: 3,
-        acts: 0,
-    };
+    let mut s = List { c: Cursor::at(0), n: 3 };
     assert_eq!(run(&mut s, &mut term(Vec::new())), Err(UiStop::KeysExhausted));
-}
-
-#[test]
-fn twin_window_has_a_lower_bound() {
-    assert!(is_twin(Some(1100), Some(1000)));
-    assert!(!is_twin(Some(900), Some(1000)), "a backwards clock is no twin");
-    assert!(!is_twin(Some(1600), Some(1000)));
-    assert!(!is_twin(None, Some(1)));
-}
-
-/// Records with their read stamp and the paint count at which each one sits in the queue: a
-/// record is pending once that many frames were painted (a slow handler or first draw).
-struct Clocked {
-    inner: PreviewTerm,
-    q: std::collections::VecDeque<(Event, u64, usize)>,
-    now: u64,
-    paints: usize,
-}
-
-impl Term for Clocked {
-    fn size(&mut self) -> (usize, usize) {
-        (80, 24)
-    }
-    fn paint(&mut self, lines: &[String]) {
-        self.paints += 1;
-        self.inner.paint(lines);
-    }
-    fn wait(&mut self, _s: (usize, usize)) -> Result<Event, UiStop> {
-        let (ev, at, _) = self.q.pop_front().ok_or(UiStop::KeysExhausted)?;
-        self.now = at;
-        Ok(ev)
-    }
-    fn window_top(&mut self) -> i32 {
-        0
-    }
-    fn input_pending(&mut self) -> bool {
-        self.q.front().is_some_and(|e| self.paints >= e.2)
-    }
-    fn press_pending(&mut self) -> bool {
-        let press = |e: &Event| matches!(e, Event::Mouse(m) if m.left && !m.is_move);
-        self.q.iter().any(|e| self.paints >= e.2 && press(&e.0))
-    }
-    fn record_time(&self) -> Option<u64> {
-        Some(self.now)
-    }
-    fn last_activation(&mut self) -> &mut Option<Activation> {
-        self.inner.last_activation()
-    }
-    fn drain(&mut self) {}
-    fn logger(&self) -> &crate::log::Logger {
-        self.inner.logger()
-    }
-    fn read_line(&mut self, _prompt: &str) -> String {
-        String::new()
-    }
-}
-
-fn clocked(q: Vec<(Event, u64, usize)>) -> Clocked {
-    Clocked {
-        inner: PreviewTerm::new((80, 24), std::collections::VecDeque::default(), true),
-        q: q.into(),
-        now: 0,
-        paints: 0,
-    }
-}
-
-fn enter_at(at: u64) -> (Event, u64, usize) {
-    (Event::Key(KeyPress::named(vk::ENTER)), at, 0)
-}
-
-fn row_one() -> List {
-    List {
-        c: Cursor::at(1),
-        n: 3,
-        acts: 0,
-    }
-}
-
-/// CS-224 a: the twin queued during a handler slower than the window is read late. It is still
-/// the twin, because it was waiting when the loop was ready again.
-#[test]
-fn cs224a_twin_queued_during_a_slow_activation_is_dropped() {
-    let mut s = row_one();
-    let mut t = clocked(vec![(click(5, 2), 1000, 0), (click(5, 2), 1700, 2), enter_at(9000)]);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(1)));
-    assert_eq!(s.acts, 1, "the twin read 700 ms late acted again");
-}
-
-/// The control: a second press that arrives after the frame is up is a new gesture.
-#[test]
-fn cs224a_a_press_after_the_redraw_acts_again() {
-    let mut s = row_one();
-    let mut t = clocked(vec![(click(5, 2), 1000, 0), (click(5, 2), 1700, 3), enter_at(9000)]);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(1)));
-    assert_eq!(s.acts, 2);
-}
-
-fn carried_activation(t: &mut Clocked) {
-    *t.last_activation() = Some(Activation {
-        x: 5,
-        y: 2,
-        at: Some(1000),
-        queued: false,
-    });
-}
-
-/// CS-224 a across screens: the previous screen's twin is already queued when this screen opens.
-#[test]
-fn cs224a_twin_queued_before_the_next_screen_opens_is_dropped() {
-    let mut s = row_one();
-    let mut t = clocked(vec![(click(5, 2), 1700, 0), enter_at(9000)]);
-    carried_activation(&mut t);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(1)));
-    assert_eq!(s.acts, 0);
-}
-
-/// CS-224 a across screens: the twin lands while the next screen's first frame is drawn.
-#[test]
-fn cs224a_twin_queued_during_the_next_screens_first_draw_is_dropped() {
-    let mut s = row_one();
-    let mut t = clocked(vec![(click(5, 2), 1700, 1), enter_at(9000)]);
-    carried_activation(&mut t);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(1)));
-    assert_eq!(s.acts, 0, "the twin read after a slow first draw acted on the new screen");
-}
-
-/// CS-224 b: every later record of one gesture is dropped, not only the first twin.
-#[test]
-fn cs224b_third_and_fourth_records_of_one_gesture_are_dropped() {
-    let mut s = row_one();
-    let mut t = clocked(vec![
-        (click(5, 2), 1000, 0),
-        (click(5, 2), 1700, 2),
-        (click(5, 2), 1710, 2),
-        (click(5, 2), 1720, 2),
-        enter_at(9000),
-    ]);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(1)));
-    assert_eq!(s.acts, 1);
-}
-
-fn hover(x: i32, y: i32) -> Event {
-    Event::Mouse(MouseEvent {
-        x,
-        y,
-        is_move: true,
-        ..MouseEvent::default()
-    })
-}
-
-/// Type-ahead keys after a carried activation, motion queued too: every key runs.
-#[test]
-fn type_ahead_keys_after_a_carried_activation_all_run() {
-    let mut s = row_one();
-    let k = |key: KeyPress| (Event::Key(key), 1700, 0);
-    let mut t = clocked(vec![
-        (hover(5, 2), 1690, 0),
-        k(KeyPress::named(vk::DOWN)),
-        k(KeyPress::named(vk::UP)),
-        k(KeyPress::named(vk::UP)),
-        k(KeyPress::named(vk::ENTER)),
-    ]);
-    carried_activation(&mut t);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(0)));
-}
-
-/// Motion records keep the queue full (psmux); a real press on the same cell after the redraw
-/// still acts, because only a waiting button press marks the twin.
-#[test]
-fn a_real_click_behind_queued_motion_acts() {
-    let mut s = row_one();
-    let mut t = clocked(vec![
-        (click(5, 2), 1000, 0),
-        (hover(5, 2), 1600, 2),
-        (hover(5, 3), 1650, 2),
-        (click(5, 2), 1700, 3),
-        enter_at(9000),
-    ]);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(1)));
-    assert_eq!(s.acts, 2, "motion records armed the twin mark");
-}
-
-/// The true twin, queued behind motion during the slow handler, is still dropped.
-#[test]
-fn a_twin_queued_behind_motion_during_the_handler_is_dropped() {
-    let mut s = row_one();
-    let mut t = clocked(vec![
-        (click(5, 2), 1000, 0),
-        (hover(5, 2), 1600, 2),
-        (click(5, 2), 1700, 2),
-        enter_at(9000),
-    ]);
-    assert_eq!(run(&mut s, &mut t), Ok(Some(1)));
-    assert_eq!(s.acts, 1);
 }
 
 fn timed(events: Vec<Event>) -> Events {
@@ -434,11 +113,7 @@ fn logged(t: &Events) -> Vec<crate::timing::TimingRecord> {
 
 #[test]
 fn a_key_that_ends_its_screen_leaves_no_key_span() {
-    let mut s = List {
-        c: Cursor::at(0),
-        n: 3,
-        acts: 0,
-    };
+    let mut s = List { c: Cursor::at(0), n: 3 };
     let mut t = timed(vec![
         Event::Key(KeyPress::named(vk::DOWN)),
         Event::Key(KeyPress::named(vk::DOWN)),
@@ -466,7 +141,6 @@ impl Screen for Outer {
     fn draw(&mut self, _size: (usize, usize)) -> Frame {
         Frame {
             lines: vec![String::new(); 3],
-            map: RowMap::default(),
         }
     }
     fn rows(&self) -> Option<i32> {
@@ -476,11 +150,7 @@ impl Screen for Outer {
         if key.ch != 'u' {
             return false;
         }
-        let mut inner = List {
-            c: Cursor::at(0),
-            n: 3,
-            acts: 0,
-        };
+        let mut inner = List { c: Cursor::at(0), n: 3 };
         run(&mut inner, term).is_ok()
     }
 }

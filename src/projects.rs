@@ -47,7 +47,7 @@ pub struct ProjectChoice {
     pub action: String,
     pub slug: String,
     pub slugs: Vec<String>,
-    /// enter | hotkey | mouse.
+    /// enter | hotkey.
     pub how: String,
 }
 

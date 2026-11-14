@@ -1,6 +1,7 @@
 #![expect(clippy::many_single_char_names, reason = "short fixture names")]
 
 use super::*;
+use crate::layout::display_width;
 use crate::projects::select::tests::proj;
 use std::path::Path;
 
@@ -45,11 +46,8 @@ fn view<'a>(ps: &'a [Project], index: usize, cwd: &'a str, w: usize, h: usize) -
             color: false,
             ascii: false,
         },
-        hover: -1,
         notice: "",
         action: "new",
-        hover_row: -1,
-        hover_value: "",
     }
 }
 
@@ -68,6 +66,40 @@ fn plain(f: &Frame) -> Vec<String> {
     f.lines.iter().map(|l| theme::remove_ansi_color(l)).collect()
 }
 
+/// Where things landed, read back off the drawn lines: the list rows, the action row and the
+/// footer below the box.
+struct Layout {
+    ys: Vec<usize>,
+    action_y: usize,
+    footer_lines: usize,
+}
+
+/// A box line without its borders.
+fn inner(l: &str) -> String {
+    let n = l.chars().count();
+    l.chars().skip(1).take(n.saturating_sub(2)).collect()
+}
+
+fn layout(f: &Frame, width: usize) -> Layout {
+    let p = plain(f);
+    let bottom = p.iter().rposition(|l| l.starts_with('\u{2570}') || l.starts_with('+')).unwrap();
+    let action_y = p.iter().position(|l| inner(l).starts_with("   action")).unwrap();
+    let detail = usize::from(width < TWO_PANE_WIDTH);
+    let ys = (1..action_y - detail).filter(|y| !inner(&p[*y]).trim().is_empty()).collect();
+    Layout {
+        ys,
+        action_y,
+        footer_lines: p.len() - 1 - bottom,
+    }
+}
+
+/// The index in `all` of the row drawn on `line`.
+fn row_index(all: &[Row], line: &str) -> usize {
+    all.iter()
+        .position(|r| line.contains(&format!("{} ", r.name)) || line.trim_end().ends_with(&r.name))
+        .unwrap()
+}
+
 #[test]
 fn golden_project_100x30() {
     let ps = golden_projects();
@@ -76,17 +108,14 @@ fn golden_project_100x30() {
 }
 
 #[test]
-fn golden_project_120x30_hover_color() {
+fn golden_project_120x30_color() {
     let ps = golden_projects();
     let f = project_frame(&ProjectView {
         action: "continue",
-        hover_row: 1,
-        hover_value: "resume",
-        hover: 0,
         style: Style { color: true, ascii: false },
         ..view(&ps, 2, r"C:\Users\sample\here", 120, 30)
     });
-    assert_eq!(text(&f), golden("project-120x30-hover-color"));
+    assert_eq!(text(&f), golden("project-120x30-color"));
 }
 
 fn many(n: usize, prefix: &str) -> Vec<Project> {
@@ -122,8 +151,9 @@ fn task6_rows_map_footer_and_cwd_path() {
     ] {
         assert!(t.contains(s), "{s}");
     }
-    let l = f.map.list.clone().unwrap();
-    assert_eq!((l.row_count, l.first_row_y, l.start), (4, 1, 0));
+    let l = layout(&f, 78);
+    assert_eq!((l.ys.len(), l.ys[0]), (4, 1));
+    assert!(plain(&f)[1].contains("current directory"), "the list opens at its start");
     assert_eq!(
         f.lines
             .iter()
@@ -135,7 +165,7 @@ fn task6_rows_map_footer_and_cwd_path() {
         filter: "alpha",
         ..view(&ps, 0, r"C:\somewhere", 78, 24)
     });
-    assert_eq!(filtered.map.list.clone().unwrap().row_count, 3);
+    assert_eq!(layout(&filtered, 78).ys.len(), 3);
     assert!(text(&filtered).contains("1 known") && text(&filtered).contains("filter: alpha"));
     let small = project_frame(&view(&ps, 0, r"C:\somewhere", 50, MIN_HEIGHT - 1));
     assert!(small.lines.iter().any(|x| x.contains(&format!("need {MIN_WIDTH}x{MIN_HEIGHT}"))));
@@ -146,8 +176,10 @@ fn task6_rows_map_footer_and_cwd_path() {
 fn a_scrolled_list_maps_its_real_start() {
     let ps = many(30, "scrollproj");
     let f = project_frame(&view(&ps, 29, r"C:\somewhere", 78, 24));
-    let l = f.map.list.unwrap();
-    assert_eq!((l.first_row_y, l.row_count, l.start), (1, 16, 16));
+    let l = layout(&f, 78);
+    assert_eq!((l.ys[0], l.ys.len()), (1, 16));
+    let all = project_rows(&ps, "", r"C:\somewhere");
+    assert_eq!(row_index(&all, &plain(&f)[l.ys[0]]), 16, "the window starts at its real row");
 }
 
 #[test]
@@ -198,8 +230,7 @@ fn narrow_detail_lines_middle_cut_and_keep_the_leaf() {
     ];
     let line = |i: usize| {
         let f = project_frame(&view(&ps, i, r"C:\x", 50, 20));
-        let y = usize::try_from(f.map.action.clone().unwrap().y).unwrap();
-        plain(&f)[y - 1].clone()
+        plain(&f)[layout(&f, 50).action_y - 1].clone()
     };
     let (a, b) = (line(1), line(2));
     assert!(a != b && a.contains('\u{2026}'));
@@ -207,31 +238,24 @@ fn narrow_detail_lines_middle_cut_and_keep_the_leaf() {
 }
 
 #[test]
-fn action_field_radio_cells_and_compact_form() {
+fn action_field_radio_row_and_compact_form() {
     let ps = vec![proj("A", r"C:\w\alpha", "alpha"), proj("B", r"C:\w\beta", "beta")];
     let f = project_frame(&ProjectView {
         action: "resume",
         ..view(&ps, 0, r"C:\cwd", 80, 24)
     });
-    let a = f.map.action.clone().unwrap();
-    let line: Vec<char> = f.lines[usize::try_from(a.y).unwrap()].chars().collect();
-    assert!(line.iter().collect::<String>().contains("action  \u{25CB} new"));
-    assert_eq!(a.cells.len(), 4);
-    let wt = &a.cells[3];
-    assert_eq!(wt.value, "worktree");
-    let s: String = line[usize::try_from(wt.start).unwrap()..=usize::try_from(wt.end).unwrap()]
-        .iter()
-        .collect();
-    assert_eq!(s, "\u{25CB} worktree");
+    let line = &f.lines[layout(&f, 80).action_y];
+    assert!(
+        line.contains("action  \u{25CB} new \u{25CB} continue \u{25CF} [resume] \u{25CB} worktree"),
+        "{line}"
+    );
     assert!(text(&f).contains(" \u{276F} current directory"));
     let n = project_frame(&ProjectView {
         action: "resume",
         ..view(&ps, 0, r"C:\cwd", 50, 24)
     });
-    let na = n.map.action.unwrap();
-    let nl = &n.lines[usize::try_from(na.y).unwrap()];
-    assert!(nl.contains("[resume]") && !nl.contains('\u{25CF}'));
-    assert_eq!(na.cells.len(), 4);
+    let nl = &n.lines[layout(&n, 50).action_y];
+    assert!(nl.contains("new continue [resume] worktree") && !nl.contains('\u{25CF}'), "{nl}");
     let case = project_frame(&ProjectView {
         action: "RESUME",
         ..view(&ps, 0, r"C:\cwd", 80, 24)
@@ -246,11 +270,11 @@ fn action_field_radio_cells_and_compact_form() {
         !text(&f80).contains("a/d action") && text(&f80).contains("[esc] back"),
         "a footer too wide keeps its buttons only"
     );
-    assert_eq!(f80.map.footer_lines, 2);
+    assert_eq!(layout(&f80, 80).footer_lines, 2);
 }
 
 #[test]
-fn footer_lights_the_selected_action_and_the_hover() {
+fn footer_lights_the_selected_action() {
     let ps = vec![proj("A", r"C:\w\alpha", "alpha")];
     let lit = format!("{}{} r ", theme::ACCENT_BG, theme::ACCENT_FG);
     let color = Style { color: true, ascii: false };
@@ -268,14 +292,6 @@ fn footer_lights_the_selected_action_and_the_hover() {
         !text(&n).contains(&format!("{}{}", theme::ACCENT_BG, theme::ACCENT_FG)),
         "new lights nothing"
     );
-    let c_index = i32::try_from(n.map.footer.iter().position(|s| s.ch == Some('c')).unwrap()).unwrap();
-    let h = project_frame(&ProjectView {
-        style: color,
-        hover: c_index,
-        ..view(&ps, 0, r"C:\cwd", 100, 24)
-    });
-    let fy = usize::try_from(h.map.footer_y.unwrap()).unwrap();
-    assert!(h.lines[fy].contains(theme::ACCENT_BG));
 }
 
 #[test]
@@ -300,39 +316,39 @@ fn task9_separators_detail_line_and_dim_paths() {
     let ps = vec![proj("A", r"C:\w\alpha", "alpha"), proj("B", r"C:\w\beta", "beta")];
     let f = project_frame(&view(&ps, 0, r"C:\Users\sample\here", 80, 24));
     let body = plain(&f);
-    let l = f.map.list.clone().unwrap();
-    let ys: Vec<usize> = l.row_ys.iter().map(|y| usize::try_from(*y).unwrap()).collect();
+    let l = layout(&f, 80);
+    let ys = l.ys.clone();
     let blank = |s: &str| s.chars().skip(1).take(s.chars().count() - 2).all(|c| c == ' ');
     assert!(body[ys[0]].contains("current directory") && blank(&body[ys[0] + 1]));
     assert!(body[ys[1]].contains("alpha"));
     assert!(body[ys[3]].contains("enter a path") && blank(&body[ys[3] - 1]));
     assert_eq!(ys.len(), 4);
-    assert_eq!(l.row_count, 4);
-    let ay = usize::try_from(f.map.action.unwrap().y).unwrap();
+    let ay = l.action_y;
     assert_eq!(ys[3], ay - 2);
     assert!(body[ay - 1].contains(r"C:\Users\sample\here") && body[ay].contains("action"));
-    assert_eq!(f.lines.len(), 4 + 2 + 1 + 1 + 2 + f.map.footer_lines, "the line accounting");
+    assert_eq!(f.lines.len(), 4 + 2 + 1 + 1 + 2 + l.footer_lines, "the line accounting");
     let c = project_frame(&ProjectView {
         style: Style { color: true, ascii: false },
         ..view(&ps, 1, r"C:\x", 80, 24)
     });
-    let cy = usize::try_from(c.map.action.clone().unwrap().y).unwrap();
+    let cl = layout(&c, 80);
+    let cy = cl.action_y;
     assert!(c.lines[cy - 1].contains(&format!("{}{}", theme::DIM, r"C:\w\alpha")));
     assert!(!c.lines.iter().any(|x| x.contains(theme::DIM_OPEN) || x.contains(theme::DIM_CLOSE)));
-    let last = usize::try_from(*c.map.list.unwrap().row_ys.last().unwrap()).unwrap();
+    let last = *cl.ys.last().unwrap();
     assert!(c.lines[last].contains(&format!("{}+", theme::MAGENTA)));
     let a = project_frame(&ProjectView {
         style: Style { color: true, ascii: true },
         ..view(&ps, 0, r"C:\x", 80, 24)
     });
     assert!(!a.lines[0].contains('\x1b'));
-    let fy = usize::try_from(a.map.footer_y.unwrap()).unwrap();
+    let fy = a.lines.len() - layout(&a, 80).footer_lines;
     assert!(!a.lines[fy - 1].contains('\x1b'), "nor the bottom border");
     let e = project_frame(&ProjectView {
         filter: "zzz-matches-no-project",
         ..view(&ps, 0, r"C:\cwd", 80, 24)
     });
-    let eys = e.map.list.unwrap().row_ys;
+    let eys = layout(&e, 80).ys;
     assert_eq!(eys.len(), 2);
     assert_eq!(eys[1] - eys[0] - 1, 1, "exactly one blank line between the pinned rows");
 }
@@ -345,8 +361,8 @@ fn a_project_named_like_the_bullet_is_not_painted_as_one() {
             style: Style { color: true, ascii },
             ..view(&ps, 0, r"C:\x", 80, 24)
         });
-        let ys = f.map.list.unwrap().row_ys;
-        let at = |i: usize| f.lines[usize::try_from(ys[i]).unwrap()].clone();
+        let ys = layout(&f, 80).ys;
+        let at = |i: usize| f.lines[ys[i]].clone();
         assert!(!at(1).contains(theme::MAGENTA), "ascii={ascii}");
         assert!(at(ys.len() - 1).contains(&format!("{}+", theme::MAGENTA)), "ascii={ascii}");
     }
@@ -358,58 +374,29 @@ fn cs218_one_height_cursor_in_window_no_blank_above_action() {
     for (w, h, detail) in [(50, 20, 1), (120, 30, 0)] {
         let all = project_rows(&ps, "", r"C:\x");
         let mut height = None;
-        let mut prev: Option<i32> = None;
+        let mut prev: Option<usize> = None;
         for gi in 0..all.len() {
             let f = project_frame(&view(&ps, gi, r"C:\x", w, h));
-            let l = f.map.list.clone().unwrap();
+            let l = layout(&f, w);
             assert_eq!(*height.get_or_insert(f.lines.len()), f.lines.len(), "{w}x{h} {gi}: height");
-            let next = usize::try_from(l.start + l.row_count).unwrap();
+            let start = row_index(&all, &plain(&f)[l.ys[0]]);
+            let next = start + l.ys.len();
             let sep = all.get(next).is_some_and(|r| r.kind == RowKind::Path);
             if !sep {
-                assert_eq!(
-                    l.row_ys.last().unwrap() + 1 + detail,
-                    f.map.action.clone().unwrap().y,
-                    "{w}x{h} {gi}: blank above action"
-                );
+                assert_eq!(l.ys.last().unwrap() + 1 + detail, l.action_y, "{w}x{h} {gi}: blank above action");
             }
-            let gi32 = i32::try_from(gi).unwrap();
-            assert!(
-                gi32 >= l.start && gi32 < l.start + l.row_count,
-                "{w}x{h} {gi}: cursor off the window"
-            );
+            assert!(gi >= start && gi < next, "{w}x{h} {gi}: cursor off the window");
             if let Some(p) = prev {
-                assert!((l.start - p).abs() <= 1, "{w}x{h} {gi}: jump");
+                assert!(start.abs_diff(p) <= 1, "{w}x{h} {gi}: jump");
             }
-            prev = Some(l.start);
+            prev = Some(start);
             assert!(f.lines.len() < h, "{w}x{h} {gi}: headroom row");
         }
     }
-    let top = project_frame(&view(&ps, 0, r"C:\x", 50, 20)).map.list.unwrap().row_count;
-    let mid = project_frame(&view(&ps, 20, r"C:\x", 50, 20)).map.list.unwrap().row_count;
-    let bottom = project_frame(&view(&ps, 41, r"C:\x", 50, 20)).map.list.unwrap().row_count;
+    let rows_at = |i: usize| layout(&project_frame(&view(&ps, i, r"C:\x", 50, 20)), 50).ys.len();
+    let (top, mid, bottom) = (rows_at(0), rows_at(20), rows_at(41));
     assert_eq!(top + 1, mid);
     assert_eq!(top, bottom);
-}
-
-#[test]
-fn hover_bands_the_row_and_the_value() {
-    let ps = vec![proj("A", r"C:\w\alpha", "alpha"), proj("B", r"C:\w\beta", "beta")];
-    let color = Style { color: true, ascii: false };
-    let f = project_frame(&ProjectView {
-        hover_row: 1,
-        style: color,
-        ..view(&ps, 0, r"C:\somewhere", 120, 24)
-    });
-    let ys = f.map.list.clone().unwrap().row_ys;
-    assert!(f.lines[usize::try_from(ys[1]).unwrap()].contains(theme::BUTTON_BG));
-    assert!(!f.lines[usize::try_from(ys[2]).unwrap()].contains(theme::BUTTON_BG));
-    let v = project_frame(&ProjectView {
-        hover_value: "resume",
-        style: color,
-        ..view(&ps, 0, r"C:\somewhere", 120, 24)
-    });
-    let ay = usize::try_from(v.map.action.unwrap().y).unwrap();
-    assert!(v.lines[ay].contains(&format!("{}\u{25CB} resume", theme::BUTTON_BG)));
 }
 
 #[test]
@@ -421,8 +408,6 @@ fn every_frame_fits_below_the_last_column() {
                 filter: "project",
                 notice: "path not found",
                 action: "resume",
-                hover_row: 1,
-                hover_value: "resume",
                 style: Style { color, ascii },
                 ..view(&ps, 0, r"C:\Users\sample", w, 24)
             });

@@ -7,13 +7,13 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::select::{RowKind, project_rows, slugs_for_path};
-use super::view::{ProjectView, project_actions, project_frame, step_project_action};
+use super::view::{ProjectView, project_frame, step_project_action};
 use super::{Project, ProjectChoice};
 use crate::frame::{Frame, Style};
 use crate::input::{KeyPress, vk};
 use crate::launch::LAUNCH_MODES;
 use crate::ui::screen_loop::{Cursor, Flow, Screen, run};
-use crate::ui::{Hit, Term, UiStop};
+use crate::ui::{Term, UiStop};
 
 /// What one loop run ends with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +25,7 @@ pub(crate) enum Outcome {
     },
 }
 
-/// The project screen's own state; the loop's cursor carries the index and the hover.
+/// The project screen's own state; the loop's cursor carries the index.
 pub(crate) struct ProjectScreen<'a> {
     projects: &'a [Project],
     cwd: String,
@@ -193,11 +193,8 @@ impl Screen for ProjectScreen<'_> {
             height: size.1,
             now_ms: (self.clock)(),
             style: self.style,
-            hover: self.cursor.hover,
             notice: &self.notice,
             action: &self.action,
-            hover_row: self.cursor.hover_row,
-            hover_value: &self.cursor.hover_value,
         })
     }
 
@@ -241,8 +238,7 @@ impl Screen for ProjectScreen<'_> {
         Flow::Continue
     }
 
-    /// A new KEY retires the last notice (a mouse gesture never does); while typing, the filter
-    /// box takes the key.
+    /// A key retires the last notice; while typing, the filter box takes the key.
     fn on_key(&mut self, key: &KeyPress, term: &mut dyn Term) -> bool {
         self.notice.clear();
         if self.cursor.typing {
@@ -250,31 +246,6 @@ impl Screen for ProjectScreen<'_> {
             return true;
         }
         false
-    }
-
-    /// A click on a value walks the field there with the arrows' own stepper; a click on a row
-    /// only moves the cursor (a stray click never starts a session).
-    fn click(&mut self, hit: &Hit) -> Flow<Outcome> {
-        match hit {
-            Hit::Action { value: Some(v) } => {
-                let values = project_actions();
-                let pos = |s: &str| values.iter().position(|x| x.eq_ignore_ascii_case(s));
-                if let (Some(from), Some(to)) = (pos(&self.action), pos(v)) {
-                    let dir = if to < from { -1 } else { 1 };
-                    for _ in 0..from.abs_diff(to) {
-                        self.action = step_project_action(&self.action, dir);
-                    }
-                }
-            }
-            Hit::ListRow(r) => self.cursor.index = *r,
-            Hit::None | Hit::Footer { .. } | Hit::Action { value: None } | Hit::Cell { .. } | Hit::LaunchRow { .. } => {}
-        }
-        Flow::Continue
-    }
-
-    /// A click on the row that already carries the cursor is Enter's gesture: it commits the field.
-    fn activate(&mut self, _hit: &Hit) -> Option<Flow<Outcome>> {
-        Some(self.commit("mouse"))
     }
 
     fn log_fields(&self) -> Map<String, Value> {

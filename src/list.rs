@@ -1,6 +1,5 @@
 //! List-screen pieces the picker (W1) and the project screen (W2) share (`Screens.ps1`): one row
-//! layout (`New-ListRow`), the list body painter (`Add-PickerColor`), and the hover-band helpers
-//! the frame memo uses. Shared: no phase B worker edits this file.
+//! layout (`New-ListRow`) and the list body painter (`Add-PickerColor`).
 
 use std::sync::LazyLock;
 
@@ -25,7 +24,6 @@ pub struct ListRow<'a> {
     pub dim_age: bool,
     /// The tail is a path: cut it in the middle and keep its leaf.
     pub path_tail: bool,
-    pub hover: bool,
     /// One cell of right gutter even with an age (the narrow project rows).
     pub age_gutter: bool,
 }
@@ -71,39 +69,7 @@ pub fn new_list_row(r: &ListRow<'_>) -> String {
     if r.dim_age && !age_col.is_empty() {
         age_col = format!("{}{age_col}{}", theme::DIM_OPEN, theme::DIM_CLOSE);
     }
-    let row = format!("{mark}{label}{}{tail}{age_col}", " ".repeat(pad));
-    if r.hover {
-        theme::add_hover_span(&format!("{row}{}", " ".repeat(gutter)))
-    } else {
-        row
-    }
-}
-
-/// `Get-RowBandLength`: the characters a hovered row's band wraps, its pad included.
-pub fn row_band_length(row: &str, pane_width: usize) -> usize {
-    let plain: String = row
-        .chars()
-        .filter(|c| *c != theme::HOVER_OPEN && *c != theme::HOVER_CLOSE)
-        .collect();
-    plain.chars().count() + pane_width.saturating_sub(display_width(&plain))
-}
-
-/// `Add-HoverSpanAt`: the band around character columns of a finished line; `None` when the range
-/// does not fit (the caller rebuilds rather than guesses).
-pub fn add_hover_span_at(line: &str, start: usize, length: usize) -> Option<String> {
-    let chars: Vec<char> = line.chars().collect();
-    if length == 0 || start + length > chars.len() {
-        return None;
-    }
-    let s = |a: usize, b: usize| chars.get(a..b).map_or_else(String::new, |c| c.iter().collect::<String>());
-    Some(format!(
-        "{}{}{}{}{}",
-        s(0, start),
-        theme::HOVER_OPEN,
-        s(start, start + length),
-        theme::HOVER_CLOSE,
-        s(start + length, chars.len())
-    ))
+    format!("{mark}{label}{}{tail}{age_col}", " ".repeat(pad))
 }
 
 struct PickerPatterns {
@@ -126,13 +92,10 @@ fn patterns(r_angle: char) -> PickerPatterns {
 /// Built once per glyph set: the ASCII and the Unicode right angle.
 static PATTERNS: LazyLock<[PickerPatterns; 2]> = LazyLock::new(|| [patterns('>'), patterns('\u{203A}')]);
 
-/// The free-path row's bullet: one border, an optional hover marker, the 3-cell mark, the
-/// bullet, then its own label. Returns the bullet's char index.
+/// The free-path row's bullet: one border, the 3-cell mark, the bullet, then its own label.
+/// Returns the bullet's char index.
 fn bullet_at(chars: &[char], g: &Glyphs) -> Option<usize> {
-    let mut i = 1;
-    if chars.get(i) == Some(&theme::HOVER_OPEN) {
-        i += 1;
-    }
+    let i = 1;
     let mark: String = chars.get(i..i + 3)?.iter().collect();
     if mark != "   " && mark != format!(" {} ", g.cursor) {
         return None;
@@ -224,18 +187,6 @@ mod tests {
         });
         assert_eq!(display_width(&a), 46);
         assert!(a.contains(r"\alpha") && a.contains(r"C:\"));
-    }
-
-    #[test]
-    fn hover_band_and_its_length() {
-        let h = new_list_row(&ListRow {
-            hover: true,
-            ..row("a", "", "", 10)
-        });
-        assert!(h.starts_with(theme::HOVER_OPEN));
-        assert_eq!(row_band_length(&h, 10), 10);
-        assert_eq!(add_hover_span_at("abcdef", 1, 2).as_deref(), Some("a\u{4}bc\u{5}def"));
-        assert_eq!(add_hover_span_at("ab", 1, 2), None);
     }
 
     #[test]
