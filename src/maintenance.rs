@@ -298,11 +298,22 @@ fn check_into(version: &mut VersionInfo, gate: &InstallGate, lines: &mut Vec<Not
     let claude_dir = home.join(".claude");
     let channel = release::auto_updates_channel(&claude_dir.join("settings.json"));
     let cache = claude_dir.join("claude-auto-update.json");
-    let remote = match release::remote_version(&channel, &cache, now_ms(), &mut |url| win::https_get(url, 5000)) {
-        Ok(r) => r,
-        Err(e) => {
-            lines.extend(release::skipped_line(&e).map(|l| Note::new(l, Fg::DarkYellow)));
-            return None;
+    // (local) Stale-while-revalidate: a known version answers at any age and an expired one is
+    // refreshed on a thread that finishes while claude runs, so Enter after a break never waits for
+    // the network; a release is installed on the launch after the one that learned of it.
+    let remote = if let Some((known, expired)) = release::stale_version(&channel, &cache, now_ms()) {
+        if expired {
+            let (channel, cache) = (channel.clone(), cache.clone());
+            std::thread::spawn(move || release::refresh_version(&channel, &cache, now_ms(), &mut |url| win::https_get(url, 5000)));
+        }
+        Some(known)
+    } else {
+        match release::remote_version(&channel, &cache, now_ms(), &mut |url| win::https_get(url, 5000)) {
+            Ok(r) => r,
+            Err(e) => {
+                lines.extend(release::skipped_line(&e).map(|l| Note::new(l, Fg::DarkYellow)));
+                return None;
+            }
         }
     };
     let mut labels = None;

@@ -432,3 +432,55 @@ fn a_profile_holding_only_the_remote_has_no_prefs_to_offer() {
     o.prefs = parse_prefs(r#"{"Version":2,"Profiles":{"main":{"Remote":"off"}}}"#);
     assert_eq!(o.main_account()["prefs"], json!({}));
 }
+
+fn flags(list: &[&str]) -> Result<RunRequest, String> {
+    let mut args = vec!["--account", "main", "--project", r"C:\p"];
+    args.extend_from_slice(list);
+    parse_run_args(&args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+}
+
+#[test]
+fn the_bridge_flag_form_reads_into_the_same_request_as_the_json() {
+    let r = flags(&[
+        "--model",
+        "opus1m",
+        "--effort",
+        "high",
+        "--advisor",
+        "off",
+        "--permission",
+        "auto",
+        "--mode",
+        "safe",
+        "--action",
+        "resume",
+        "--resume-id",
+        "abc",
+        "--fork",
+    ])
+    .expect("flag form");
+    let j = parse(
+        r#"{"account":"main","project":"C:\\p","action":"resume","model":"opus1m","effort":"high","advisor":"off","permission":"auto","mode":"safe","resumeId":"abc","fork":true}"#,
+    )
+    .expect("json form");
+    assert_eq!(r, j);
+    let plain = flags(&["--action", "new"]).expect("only the required flags");
+    assert!(!plain.fork && plain.model.is_none() && plain.resume_id.is_none());
+}
+
+#[test]
+fn the_bridge_flag_form_refuses_unknown_repeated_missing_and_valueless_flags() {
+    for (why, list) in [
+        ("an unknown flag", vec!["--action", "new", "--colour", "red"]),
+        ("a repeated flag", vec!["--action", "new", "--model", "fable", "--model", "haiku"]),
+        ("fork twice", vec!["--action", "new", "--fork", "--fork"]),
+        ("a flag without its value", vec!["--action", "new", "--model"]),
+        ("no action", vec!["--model", "fable"]),
+    ] {
+        assert!(flags(&list).is_err(), "{why}");
+    }
+    let no_account = ["--project", r"C:\p", "--action", "new"].map(str::to_owned);
+    assert!(parse_run_args(&no_account).is_err(), "no account");
+    let no_project = ["--account", "main", "--action", "new"].map(str::to_owned);
+    assert!(parse_run_args(&no_project).is_err(), "no project");
+}

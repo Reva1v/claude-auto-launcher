@@ -129,7 +129,11 @@ pub(super) fn run_ui(
     let roots = projects::launcher_profile_roots(&run.ctx.home, var("CLAUDE_CONFIG_DIR").as_deref(), &account_roots);
     // The scan runs while the launch screen is up; the start selection waits for it after Enter.
     let (build_cache, hide) = (cache.clone(), run.cfg.hide_headless_projects);
-    let prefetch = Background::start("registry", move || projects::project_registry(build_cache.as_deref(), &roots, hide));
+    // (local) every account's projects, one row per folder.
+    let build_accounts = account_roots;
+    let prefetch = Background::start("registry", move || {
+        projects::all_accounts_registry(build_cache.as_deref(), &build_accounts, &roots, hide)
+    });
     // A cancel or an error exit never waits for the build: its cache write is temp + rename. A
     // preview joins it: its per-PID cache file is removed below.
     let prefetch = RefCell::new(if run.preview { prefetch } else { prefetch.unjoined() });

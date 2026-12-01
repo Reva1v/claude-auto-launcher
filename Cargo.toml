@@ -23,7 +23,8 @@ test = true
 # Built-in modules, each one additive: a build without one compiles, and that module's config keys
 # warn that the build has no such module. `cargo build --no-default-features` is the launcher without all four.
 [features]
-default = ["mouse", "sharing", "remote", "rider-mcp"]
+# (local) this machine builds without the mouse, sharing, the Remote row and the Rider MCP scan.
+default = []
 # Console and VT mouse input: hover, click, the wheel (keys work either way).
 mouse = []
 # Several accounts on one profile: hardlinks, junctions with their ACL, the MCP mirror.

@@ -58,10 +58,53 @@ impl RunRequest {
 /// builds this line, so anything odd is a bug or an attempt, and a launch on a guessed reading is
 /// worse than none.
 pub fn parse_run_args(args: &[String]) -> Result<RunRequest, String> {
+    if args.first().is_some_and(|a| a.starts_with("--")) {
+        return parse_run_flags(args);
+    }
     let [line] = args else {
         return Err(format!("{RUN_FLAG} takes one argument, a JSON object"));
     };
     serde_json::from_str(line).map_err(|e| format!("{RUN_FLAG}: {e}"))
+}
+
+/// (local) The flag form claude-tg-bridge sends (`--account K --project P --model M ... --action A
+/// [--resume-id ID [--fork]]`), read into the same request and checked the same way. Every flag
+/// once; an unknown flag, a repeat or a missing value is refused.
+fn parse_run_flags(args: &[String]) -> Result<RunRequest, String> {
+    let mut req = RunRequest::default();
+    let (mut account, mut project, mut action) = (None, None, None);
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        if flag == "--fork" {
+            if req.fork {
+                return Err(format!("{RUN_FLAG}: --fork given twice"));
+            }
+            req.fork = true;
+            continue;
+        }
+        let slot: &mut Option<String> = match flag.as_str() {
+            "--account" => &mut account,
+            "--project" => &mut project,
+            "--action" => &mut action,
+            "--model" => &mut req.model,
+            "--effort" => &mut req.effort,
+            "--advisor" => &mut req.advisor,
+            "--permission" => &mut req.permission,
+            "--mode" => &mut req.mode,
+            "--resume-id" => &mut req.resume_id,
+            other => return Err(format!("{RUN_FLAG}: unknown flag '{other}'")),
+        };
+        if slot.is_some() {
+            return Err(format!("{RUN_FLAG}: {flag} given twice"));
+        }
+        let value = it.next().ok_or_else(|| format!("{RUN_FLAG}: {flag} needs a value"))?;
+        *slot = Some(value.clone());
+    }
+    let need = |v: Option<String>, name: &str| v.ok_or_else(|| format!("{RUN_FLAG}: --{name} is required"));
+    req.account = need(account, "account")?;
+    req.project = need(project, "project")?;
+    req.action = need(action, "action")?;
+    Ok(req)
 }
 
 static NO_LABELS: std::sync::LazyLock<DefaultLabels> = std::sync::LazyLock::new(DefaultLabels::new);

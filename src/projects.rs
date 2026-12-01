@@ -106,6 +106,99 @@ pub fn project_registry(cache_path: Option<&Path>, profile_roots: &[String], hid
     })
 }
 
+/// (local) Every project Claude was opened in, from EVERY account's `<root>\projects`, one row per
+/// real directory: every slug (the picker scopes on them), the newest activity, and hidden only when
+/// no account shows it. Each account's scan runs on its own thread with its own
+/// `claude-auto-projects.json` beside the root. `cache_path` (a preview) keeps the first account's
+/// cache there and the others' beside it, removed once read. `CLAUDE_AUTO_PROJECTS_ROOT` still names
+/// one root, as do no account roots.
+pub fn all_accounts_registry(
+    cache_path: Option<&Path>,
+    account_roots: &[String],
+    profile_roots: &[String],
+    hide_headless: bool,
+) -> Registry {
+    let roots: Vec<&String> = account_roots.iter().filter(|r| !r.is_empty()).collect();
+    if roots.is_empty() || std::env::var_os("CLAUDE_AUTO_PROJECTS_ROOT").is_some_and(|v| !v.is_empty()) {
+        return project_registry(cache_path, profile_roots, hide_headless);
+    }
+    let temp = paths::temp_roots(&paths::default_temp_candidates(), &home().to_string_lossy());
+    let builds: Vec<(Registry, Option<PathBuf>)> = std::thread::scope(|s| {
+        let jobs: Vec<_> = roots
+            .iter()
+            .enumerate()
+            .map(|(i, root)| {
+                let temp = &temp;
+                s.spawn(move || {
+                    let projects_root = Path::new(root.as_str()).join("projects");
+                    let (cache, throwaway) = match cache_path {
+                        Some(c) if i == 0 => (c.to_path_buf(), None),
+                        Some(c) => {
+                            let p = c.with_extension(format!("{i}.json"));
+                            (p.clone(), Some(p))
+                        }
+                        None => (Path::new(root.as_str()).join("claude-auto-projects.json"), None),
+                    };
+                    let reg = registry::build_registry(&registry::RegistryInput {
+                        projects_root: &projects_root,
+                        cache_path: &cache,
+                        temp_roots: temp,
+                        profile_roots,
+                        hide_headless,
+                    });
+                    (reg, throwaway)
+                })
+            })
+            .collect();
+        jobs.into_iter().filter_map(|j| j.join().ok()).collect()
+    });
+    let mut phases = Vec::new();
+    let mut lists = Vec::new();
+    for (reg, throwaway) in builds {
+        if let Some(p) = throwaway {
+            std::fs::remove_file(p).unwrap_or_default();
+        }
+        phases.extend(reg.phases);
+        lists.push(reg.projects);
+    }
+    Registry {
+        projects: merge_registries(lists),
+        phases,
+    }
+}
+
+/// (local) One row per directory key: the newest activity's row, every slug (newest first, case
+/// folded once), hidden only when every account hides it; newest first.
+fn merge_registries(lists: Vec<Vec<Project>>) -> Vec<Project> {
+    let mut merged: Vec<(String, Project)> = Vec::new();
+    for p in lists.into_iter().flatten() {
+        let key = paths::project_key(&p.path);
+        let Some((_, have)) = merged.iter_mut().find(|(k, _)| *k == key) else {
+            merged.push((key, p));
+            continue;
+        };
+        let hidden = have.hidden && p.hidden;
+        let newer = p.last_activity_ms > have.last_activity_ms;
+        let old = std::mem::take(&mut have.slugs);
+        let (first, second) = if newer { (&p.slugs, &old) } else { (&old, &p.slugs) };
+        let mut seen = std::collections::HashSet::new();
+        let slugs: Vec<String> = first
+            .iter()
+            .chain(second)
+            .filter(|s| seen.insert(s.to_lowercase()))
+            .cloned()
+            .collect();
+        if newer {
+            *have = p;
+        }
+        have.slugs = slugs;
+        have.hidden = hidden;
+    }
+    let mut out: Vec<Project> = merged.into_iter().map(|(_, p)| p).collect();
+    out.sort_by_key(|p| std::cmp::Reverse(p.last_activity_ms));
+    out
+}
+
 /// The profile roots the launcher hands `project_registry`: `~\.claude`, the `CLAUDE_CONFIG_DIR`
 /// this process started with, then
 /// every account root.
@@ -268,6 +361,48 @@ mod tests {
 
     fn state() -> LaunchState {
         LaunchState::fresh("work")
+    }
+
+    fn at(slug: &str, path: &str, ms: i64, hidden: bool) -> Project {
+        Project {
+            last_activity_ms: Some(ms),
+            hidden,
+            ..proj(slug, path, "n")
+        }
+    }
+
+    #[test]
+    fn merge_registries_keeps_one_row_per_folder_newest_first_all_slugs() {
+        let a = vec![at("C--w-alpha", r"C:\w\alpha", 10, false), at("C--w-beta", r"C:\w\beta", 50, true)];
+        let b = vec![
+            at("c--w-alpha", r"c:/w/alpha/", 30, false),
+            at("C--w-beta", r"C:\w\beta", 5, false),
+            at("G", r"C:\g", 1, true),
+        ];
+        let m = merge_registries(vec![a, b]);
+        let paths: Vec<&str> = m.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [r"C:\w\beta", r"c:/w/alpha/", r"C:\g"],
+            "newest first, the newest row's path"
+        );
+        assert_eq!(m[1].slugs, ["c--w-alpha"], "a slug differing only by case is kept once, the newest");
+        assert!(!m[0].hidden, "hidden only when every account hides it");
+        assert!(m[2].hidden, "a row only one account has keeps its own hidden flag");
+        assert_eq!(m[0].slugs, ["C--w-beta"]);
+    }
+
+    #[test]
+    fn merge_registries_orders_slugs_newest_account_first() {
+        let m = merge_registries(vec![vec![at("OLD", r"C:\x", 1, false)], vec![at("NEW", r"C:\x", 2, false)]]);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].slug, "NEW");
+        assert_eq!(m[0].slugs, ["NEW", "OLD"]);
+    }
+
+    #[test]
+    fn merge_registries_of_nothing_is_empty() {
+        assert_eq!(merge_registries(vec![Vec::new(), Vec::new()]), Vec::<Project>::new());
     }
 
     #[test]

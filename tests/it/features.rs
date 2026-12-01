@@ -1,5 +1,5 @@
-//! AC22: the default build carries all four optional modules; leaving one out is an opt-in build
-//! (`--no-default-features`), never what `cargo build` gives.
+//! (local) This machine's default build leaves all four optional modules out (upstream AC22 keeps
+//! them in): `cargo build` gives the launcher without the mouse, sharing, Remote and Rider MCP.
 
 const MANIFEST: &str = include_str!("../../Cargo.toml");
 
@@ -14,9 +14,9 @@ fn default_features() -> Vec<&'static str> {
 }
 
 #[test]
-fn the_default_build_keeps_all_four_modules() {
+fn the_default_build_leaves_all_four_modules_out() {
     let names = default_features();
     for module in ["mouse", "sharing", "remote", "rider-mcp"] {
-        assert!(names.contains(&module), "{module} is not in the default build: {names:?}");
+        assert!(!names.contains(&module), "{module} is in this machine's default build: {names:?}");
     }
 }
