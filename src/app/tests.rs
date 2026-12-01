@@ -332,3 +332,16 @@ fn escape_leaves_a_stuck_update_wait_and_maintenance_stays_shut() {
     assert!(update.borrow().outcome().is_none(), "the wait read the check");
     drop(go);
 }
+
+#[test]
+fn launcher_then_takes_the_program_after_it_and_only_as_the_first_argument() {
+    let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        super::then_program(&v(&["--launcher-then", "pwsh.exe", "-NoLogo"])),
+        Some(Ok(v(&["pwsh.exe", "-NoLogo"])))
+    );
+    assert!(matches!(super::then_program(&v(&["--launcher-then"])), Some(Err(_))), "no program");
+    assert!(matches!(super::then_program(&v(&["--launcher-then", ""])), Some(Err(_))), "an empty program");
+    assert_eq!(super::then_program(&v(&["--resume", "--launcher-then", "pwsh"])), None, "not first: claude's");
+    assert_eq!(super::then_program(&[]), None);
+}

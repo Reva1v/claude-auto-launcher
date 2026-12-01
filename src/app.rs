@@ -94,6 +94,42 @@ struct Run {
     warnings: Vec<String>,
 }
 
+/// (local) `--launcher-then <program> [args...]`, only as the first argument: the program to run
+/// in the same console once the launcher is done (`WezTerm`'s `default_prog` starts the launcher
+/// directly and keeps a shell after it, without a shell starting first). `None`: not this form.
+pub fn then_program(args: &[String]) -> Option<Result<Vec<String>, String>> {
+    let (flag, rest) = args.split_first()?;
+    if flag != THEN_FLAG {
+        return None;
+    }
+    if rest.is_empty() || rest[0].is_empty() {
+        return Some(Err(format!("{THEN_FLAG} needs the program to run afterwards")));
+    }
+    Some(Ok(rest.to_vec()))
+}
+
+pub const THEN_FLAG: &str = "--launcher-then";
+
+/// (local) A bad `--launcher-then` line: said as a refused launcher line is, exit `2`.
+pub fn refuse_then(why: &str) -> i32 {
+    refuse(why)
+}
+
+/// (local) The launcher on a UTF-8 console with no arguments, then `program` in the same console;
+/// its exit code is returned (`1` when it cannot start).
+pub fn run_then(program: &[String]) -> i32 {
+    crate::sys::use_utf8_console();
+    let _ = run(Vec::new());
+    let Some((exe, rest)) = program.split_first() else { return 1 };
+    match std::process::Command::new(exe).args(rest).status() {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            out::line(&format!("claude-auto: {exe}: {e}"), Fg::Red);
+            1
+        }
+    }
+}
+
 /// The whole launcher. Returns the process exit code.
 pub fn run(args: Vec<String>) -> i32 {
     if args.len() == 1 && args.first().is_some_and(|a| a == "--launcher-version") {

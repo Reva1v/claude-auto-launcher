@@ -14,7 +14,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, FlushConsoleInputBuffer, GetConsoleMode, GetConsoleOutputCP, GetConsoleScreenBufferInfo,
-    GetNumberOfConsoleInputEvents, INPUT_RECORD, PeekConsoleInputW, ReadConsoleInputW, SetConsoleCtrlHandler, SetConsoleMode,
+    GetNumberOfConsoleInputEvents, INPUT_RECORD, PeekConsoleInputW, ReadConsoleInputW, SetConsoleCP, SetConsoleCtrlHandler,
+    SetConsoleMode, SetConsoleOutputCP,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -138,6 +139,15 @@ pub(crate) fn window_size(h: &Handle) -> Option<(i32, i32, i32)> {
     let w = i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1;
     let ht = i32::from(info.srWindow.Bottom) - i32::from(info.srWindow.Top) + 1;
     Some((w, ht, i32::from(info.srWindow.Top)))
+}
+
+/// (local) Both console code pages to UTF-8 (65001), what the `claude-auto.cmd`/`.ps1` shims do
+/// with `chcp`; a start without a shim (`--launcher-then`) needs it for box drawing and Cyrillic.
+pub(crate) fn use_utf8_console() {
+    // SAFETY: a plain call with a constant; it fails harmlessly when there is no console.
+    unsafe { SetConsoleOutputCP(65001) };
+    // SAFETY: as above, for the input side.
+    unsafe { SetConsoleCP(65001) };
 }
 
 pub(crate) fn output_code_page() -> u32 {
