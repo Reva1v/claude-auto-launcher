@@ -232,15 +232,17 @@ pub fn percent_color(p: i64) -> &'static str {
 }
 
 /// The 256-colour codes the cockpit uses and their exact truecolor forms.
+/// (local) A warm, low-contrast palette (Gruvbox Material in spirit) instead of upstream's neutral
+/// near-black and pure white; WezTerm's scheme uses the same background, #221f1c.
 const TRUECOLOR: [(&str, &str); 8] = [
-    ("\x1b[48;5;233m", "\x1b[48;2;20;20;20m"),
-    ("\x1b[48;5;234m", "\x1b[48;2;27;27;27m"),
-    ("\x1b[48;5;235m", "\x1b[48;2;31;31;31m"),
-    ("\x1b[48;5;236m", "\x1b[48;2;38;38;38m"),
-    ("\x1b[38;5;173m", "\x1b[38;2;215;119;87m"),
-    ("\x1b[38;5;237m", "\x1b[38;2;58;58;58m"),
-    ("\x1b[38;5;243m", "\x1b[38;2;118;118;118m"),
-    ("\x1b[38;5;255m", "\x1b[38;2;242;242;242m"),
+    ("\x1b[48;5;233m", "\x1b[48;2;34;31;28m"),
+    ("\x1b[48;5;234m", "\x1b[48;2;42;38;34m"),
+    ("\x1b[48;5;235m", "\x1b[48;2;50;45;40m"),
+    ("\x1b[48;5;236m", "\x1b[48;2;58;52;46m"),
+    ("\x1b[38;5;173m", "\x1b[38;2;204;138;108m"),
+    ("\x1b[38;5;237m", "\x1b[38;2;74;67;59m"),
+    ("\x1b[38;5;243m", "\x1b[38;2;140;129;117m"),
+    ("\x1b[38;5;255m", "\x1b[38;2;228;218;202m"),
 ];
 
 /// A painted line with the cockpit's 256-colour codes swapped for their exact 24-bit colours.
@@ -437,7 +439,7 @@ mod tests {
         let l = format!("\x1b[48;5;234ma{RESET}\x1b[38;5;173mb\x1b[38;5;209mc");
         assert_eq!(
             to_truecolor(&l),
-            format!("\x1b[48;2;27;27;27ma{RESET}\x1b[38;2;215;119;87mb\x1b[38;5;209mc")
+            format!("\x1b[48;2;42;38;34ma{RESET}\x1b[38;2;204;138;108mb\x1b[38;5;209mc")
         );
         assert!(truecolor_supported(Some("truecolor"), None));
         assert!(truecolor_supported(None, Some("{guid}")));
