@@ -231,26 +231,134 @@ pub fn percent_color(p: i64) -> &'static str {
     }
 }
 
-/// The 256-colour codes the cockpit uses and their exact truecolor forms.
-/// (local) A warm, low-contrast palette (Gruvbox Material in spirit) instead of upstream's neutral
-/// near-black and pure white; `WezTerm`'s scheme uses the same background, `#221f1c`.
-const TRUECOLOR: [(&str, &str); 8] = [
-    ("\x1b[48;5;233m", "\x1b[48;2;34;31;28m"),
-    ("\x1b[48;5;234m", "\x1b[48;2;42;38;34m"),
-    ("\x1b[48;5;235m", "\x1b[48;2;50;45;40m"),
-    ("\x1b[48;5;236m", "\x1b[48;2;58;52;46m"),
-    ("\x1b[38;5;173m", "\x1b[38;2;204;138;108m"),
-    ("\x1b[38;5;237m", "\x1b[38;2;74;67;59m"),
-    ("\x1b[38;5;243m", "\x1b[38;2;140;129;117m"),
-    ("\x1b[38;5;255m", "\x1b[38;2;228;218;202m"),
+/// (local) A named cockpit palette: the eight colours the truecolor pass paints exactly. `WezTerm`'s
+/// scheme of the same name (claude-toolbox `claude-auto/wezterm-theme.lua`) uses `bg` as the
+/// window background; keep the two in step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    /// A panel's interior (256 colour 233).
+    pub bg: (u8, u8, u8),
+    /// The focused panel's interior (234).
+    pub focus: (u8, u8, u8),
+    /// A footer key chip (235).
+    pub chip: (u8, u8, u8),
+    /// The selected row's fill (236).
+    pub select: (u8, u8, u8),
+    /// The accent (173).
+    pub accent: (u8, u8, u8),
+    /// An unfocused border, faint text (237).
+    pub border: (u8, u8, u8),
+    /// Dim text (243).
+    pub dim: (u8, u8, u8),
+    /// Strong text (255).
+    pub strong: (u8, u8, u8),
+}
+
+/// (local) The themes `claude-theme <name>` switches between, the default first.
+pub const THEMES: [(&str, Palette); 4] = [
+    (
+        "warm",
+        Palette {
+            bg: (34, 31, 28),
+            focus: (42, 38, 34),
+            chip: (50, 45, 40),
+            select: (58, 52, 46),
+            accent: (204, 138, 108),
+            border: (74, 67, 59),
+            dim: (140, 129, 117),
+            strong: (228, 218, 202),
+        },
+    ),
+    (
+        "nord",
+        Palette {
+            bg: (46, 52, 64),
+            focus: (52, 59, 72),
+            chip: (59, 66, 82),
+            select: (67, 76, 94),
+            accent: (208, 135, 112),
+            border: (76, 86, 106),
+            dim: (138, 147, 166),
+            strong: (236, 239, 244),
+        },
+    ),
+    (
+        "coffee",
+        Palette {
+            bg: (42, 36, 32),
+            focus: (51, 44, 39),
+            chip: (60, 51, 45),
+            select: (70, 60, 53),
+            accent: (217, 160, 102),
+            border: (87, 75, 66),
+            dim: (154, 139, 124),
+            strong: (240, 228, 210),
+        },
+    ),
+    (
+        "kanagawa",
+        Palette {
+            bg: (24, 22, 22),
+            focus: (32, 30, 29),
+            chip: (40, 39, 39),
+            select: (47, 44, 42),
+            accent: (182, 146, 123),
+            border: (61, 58, 55),
+            dim: (138, 137, 128),
+            strong: (220, 215, 186),
+        },
+    ),
 ];
 
-/// A painted line with the cockpit's 256-colour codes swapped for their exact 24-bit colours.
-pub fn to_truecolor(line: &str) -> String {
+/// (local) The palette a name selects: case and surrounding space ignored; an unknown or empty
+/// name is the default, `warm`.
+pub fn palette_named(name: &str) -> Palette {
+    let name = name.trim();
+    THEMES
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .unwrap_or(&THEMES[0])
+        .1
+}
+
+/// (local) The theme this run paints with: env `CLAUDE_AUTO_THEME`, else the one word in
+/// `~\.claude\claude-auto-theme` (what `claude-theme` writes; `WezTerm` reads the same file), else `warm`.
+fn chosen_palette() -> Palette {
+    if let Some(v) = std::env::var_os("CLAUDE_AUTO_THEME").filter(|v| !v.is_empty()) {
+        return palette_named(&v.to_string_lossy());
+    }
+    let file = std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join(".claude").join("claude-auto-theme"));
+    palette_named(&file.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default())
+}
+
+/// The 256-colour codes the cockpit uses and their exact truecolor forms under `p`.
+fn truecolor_table(p: &Palette) -> [(&'static str, String); 8] {
+    let bg = |(r, g, b): (u8, u8, u8)| format!("\x1b[48;2;{r};{g};{b}m");
+    let fg = |(r, g, b): (u8, u8, u8)| format!("\x1b[38;2;{r};{g};{b}m");
+    [
+        ("\x1b[48;5;233m", bg(p.bg)),
+        ("\x1b[48;5;234m", bg(p.focus)),
+        ("\x1b[48;5;235m", bg(p.chip)),
+        ("\x1b[48;5;236m", bg(p.select)),
+        ("\x1b[38;5;173m", fg(p.accent)),
+        ("\x1b[38;5;237m", fg(p.border)),
+        ("\x1b[38;5;243m", fg(p.dim)),
+        ("\x1b[38;5;255m", fg(p.strong)),
+    ]
+}
+
+static TRUECOLOR: LazyLock<[(&'static str, String); 8]> = LazyLock::new(|| truecolor_table(&chosen_palette()));
+
+fn swap_codes(line: &str, table: &[(&'static str, String)]) -> String {
     if !line.contains("\x1b[") {
         return line.to_owned();
     }
-    TRUECOLOR.iter().fold(line.to_owned(), |l, (from, to)| l.replace(from, to))
+    table.iter().fold(line.to_owned(), |l, (from, to)| l.replace(from, to))
+}
+
+/// A painted line with the cockpit's 256-colour codes swapped for their exact 24-bit colours.
+pub fn to_truecolor(line: &str) -> String {
+    swap_codes(line, &*TRUECOLOR)
 }
 
 /// The terminal says it draws 24-bit colour: `COLORTERM` truecolor or 24bit, or Windows Terminal.
@@ -435,11 +543,38 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_name_ignores_case_and_space_and_an_unknown_one_is_warm() {
+        assert_eq!(palette_named(" Nord\r\n"), THEMES[1].1);
+        assert_eq!(palette_named("KANAGAWA"), THEMES[3].1);
+        assert_eq!(palette_named("coffee"), THEMES[2].1);
+        assert_eq!(palette_named("solarized"), THEMES[0].1);
+        assert_eq!(palette_named(""), THEMES[0].1);
+        assert_eq!(THEMES[0].0, "warm", "the default comes first");
+        let names: std::collections::HashSet<&str> = THEMES.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names.len(), THEMES.len(), "names are unique");
+    }
+
+    #[test]
+    fn every_theme_swaps_all_eight_codes_and_leaves_plain_text_alone() {
+        for (name, p) in THEMES {
+            let t = truecolor_table(&p);
+            let line: String = t.iter().map(|(from, _)| [*from, "x"].concat()).collect();
+            let out = swap_codes(&line, &t);
+            assert!(!out.contains(";5;"), "{name}: a 256 code survived: {out:?}");
+            assert_eq!(swap_codes("plain", &t), "plain");
+        }
+    }
+
+    #[test]
     fn truecolor_swaps_only_the_cockpit_codes() {
         let l = format!("\x1b[48;5;234ma{RESET}\x1b[38;5;173mb\x1b[38;5;209mc");
         assert_eq!(
-            to_truecolor(&l),
+            swap_codes(&l, &truecolor_table(&palette_named("warm"))),
             format!("\x1b[48;2;42;38;34ma{RESET}\x1b[38;2;204;138;108mb\x1b[38;5;209mc")
+        );
+        assert_eq!(
+            swap_codes(&l, &truecolor_table(&palette_named("nord"))),
+            format!("\x1b[48;2;52;59;72ma{RESET}\x1b[38;2;208;135;112mb\x1b[38;5;209mc")
         );
         assert!(truecolor_supported(Some("truecolor"), None));
         assert!(truecolor_supported(None, Some("{guid}")));
