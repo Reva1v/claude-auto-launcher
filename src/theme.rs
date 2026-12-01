@@ -233,7 +233,7 @@ pub fn percent_color(p: i64) -> &'static str {
 
 /// The 256-colour codes the cockpit uses and their exact truecolor forms.
 /// (local) A warm, low-contrast palette (Gruvbox Material in spirit) instead of upstream's neutral
-/// near-black and pure white; WezTerm's scheme uses the same background, #221f1c.
+/// near-black and pure white; `WezTerm`'s scheme uses the same background, `#221f1c`.
 const TRUECOLOR: [(&str, &str); 8] = [
     ("\x1b[48;5;233m", "\x1b[48;2;34;31;28m"),
     ("\x1b[48;5;234m", "\x1b[48;2;42;38;34m"),
