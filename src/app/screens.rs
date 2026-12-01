@@ -196,6 +196,7 @@ pub(super) fn run_ui(
     let plugin_lines: RefCell<Vec<String>> = RefCell::new(Vec::new());
     let mut plugin_projects: Option<Vec<crate::plugins::projects::Entry>> = None;
 
+    let theme_saver = |name: &str| crate::theme::apply_theme(name, !run.preview);
     let outcome = loop {
         let mut hook = |k: &KeyPress, t: &mut dyn Term| -> bool {
             if is_hotkey(k, 'u') {
@@ -220,7 +221,9 @@ pub(super) fn run_ui(
             .with_update(&update)
             .with_self_update(launcher)
             .with_running(&running_here)
-            .with_warnings(run.warnings.len());
+            .with_warnings(run.warnings.len())
+            // (local) `t` cycles the colour theme; a preview paints it but saves nothing.
+            .with_theme(crate::theme::active_theme_name(), &theme_saver);
         let Some(next) = crate::ui::screen_loop::run(&mut screen, term.as_mut())? else {
             break UiEnd::Cancelled;
         };

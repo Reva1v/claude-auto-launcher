@@ -14,6 +14,7 @@ fn page(r: &Roster, state: &LaunchState, size: (usize, usize)) -> (Frame, Vec<St
     let labels = DefaultLabels::new();
     let area = Area::of(size);
     let inp = LaunchFrameInput {
+        theme: "",
         state,
         width: area.width,
         height: area.height,
@@ -80,6 +81,7 @@ fn full(r: &Roster, state: &LaunchState, size: (usize, usize), running: &[Runnin
     };
     let labels = DefaultLabels::new();
     let inp = LaunchFrameInput {
+        theme: "",
         state,
         width: size.0,
         height: size.1,

@@ -171,6 +171,62 @@ fn caller_hook_sees_u_first() {
     assert_eq!(opened, 1);
 }
 
+/// (local) `t` walks the themes, names each in the footer and hands each to the callback; the
+/// caller's hook never sees it, and the launch it ends with is unchanged.
+#[test]
+fn t_cycles_the_theme_names_it_in_the_footer_and_tells_the_callback() {
+    let mut r = four();
+    let v = view();
+    let p = Prefs::default();
+    let seen = std::cell::RefCell::new(Vec::<String>::new());
+    let on_theme = |n: &str| seen.borrow_mut().push(n.to_owned());
+    let mut hooked = 0;
+    let mut hook = |k: &KeyPress, _: &mut dyn Term| {
+        if crate::input::is_hotkey(k, 't') {
+            hooked += 1;
+        }
+        false
+    };
+    let st = r.new_state();
+    let mut s = LaunchScreen::new(&mut r, st, &v, &p, 0, &mut hook).with_theme("kanagawa", &on_theme);
+    let footer = |s: &mut LaunchScreen<'_>| s.draw((130, 40)).lines.join("\n");
+    let f0 = footer(&mut s);
+    assert!(f0.contains("kanagawa"), "the footer names the current theme: {f0}");
+    let mut t = PreviewTerm::new((130, 40), crate::ui::parse_preview_keys("t,t,Enter").unwrap(), true);
+    let end = run(&mut s, &mut t).unwrap();
+    assert!(footer(&mut s).contains("nord"), "kanagawa wraps to warm, then nord");
+    drop(s);
+    assert_eq!(*seen.borrow(), ["warm", "nord"]);
+    assert_eq!(hooked, 0, "the screen takes `t` before the caller's hook");
+    assert_eq!(end, drive("Enter"), "a theme change leaves the launch alone");
+}
+
+/// (local) Without `with_theme` there is no `t`: the footer offers none and the key falls through.
+#[test]
+fn without_a_theme_t_is_not_offered_and_reaches_the_hook() {
+    let mut r = four();
+    let v = view();
+    let p = Prefs::default();
+    let mut hooked = 0;
+    let mut hook = |k: &KeyPress, _: &mut dyn Term| {
+        if crate::input::is_hotkey(k, 't') {
+            hooked += 1;
+        }
+        false
+    };
+    let st = r.new_state();
+    let mut s = LaunchScreen::new(&mut r, st, &v, &p, 0, &mut hook);
+    let plain = s.draw((130, 40)).lines.join("\n");
+    assert!(
+        !crate::theme::THEMES.iter().any(|(n, _)| plain.contains(n)),
+        "no theme hint: {plain}"
+    );
+    let mut t = PreviewTerm::new((130, 40), crate::ui::parse_preview_keys("t,Enter").unwrap(), true);
+    assert!(run(&mut s, &mut t).unwrap().is_some());
+    drop(s);
+    assert_eq!(hooked, 1);
+}
+
 #[test]
 fn clicking_an_option_cell_selects_that_value_and_hover_bands_it() {
     let mut r = four();

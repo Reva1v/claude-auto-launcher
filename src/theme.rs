@@ -270,16 +270,17 @@ pub const THEMES: [(&str, Palette); 4] = [
         },
     ),
     (
+        // The very first look, before any theme: WezTerm's One Dark (Gogh) background, upstream's accent.
         "nord",
         Palette {
-            bg: (46, 52, 64),
-            focus: (52, 59, 72),
-            chip: (59, 66, 82),
-            select: (67, 76, 94),
-            accent: (208, 135, 112),
-            border: (76, 86, 106),
-            dim: (138, 147, 166),
-            strong: (236, 239, 244),
+            bg: (30, 33, 39),
+            focus: (35, 39, 46),
+            chip: (44, 49, 58),
+            select: (51, 56, 66),
+            accent: (215, 119, 87),
+            border: (63, 68, 81),
+            dim: (139, 145, 156),
+            strong: (230, 233, 239),
         },
     ),
     (
@@ -314,21 +315,54 @@ pub const THEMES: [(&str, Palette); 4] = [
 /// name is the default, `warm`.
 pub fn palette_named(name: &str) -> Palette {
     let name = name.trim();
-    THEMES
-        .iter()
-        .find(|(n, _)| n.eq_ignore_ascii_case(name))
-        .unwrap_or(&THEMES[0])
-        .1
+    THEMES.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).unwrap_or(&THEMES[0]).1
 }
 
-/// (local) The theme this run paints with: env `CLAUDE_AUTO_THEME`, else the one word in
-/// `~\.claude\claude-auto-theme` (what `claude-theme` writes; `WezTerm` reads the same file), else `warm`.
-fn chosen_palette() -> Palette {
-    if let Some(v) = std::env::var_os("CLAUDE_AUTO_THEME").filter(|v| !v.is_empty()) {
-        return palette_named(&v.to_string_lossy());
+/// (local) The theme this run starts with: env `CLAUDE_AUTO_THEME`, else the one word in
+/// `~\.claude\claude-auto-theme` (what `claude-theme` and `t` write; `WezTerm` reads the same
+/// file), else `warm`; always one of `THEMES`.
+pub fn active_theme_name() -> &'static str {
+    let wanted = std::env::var_os("CLAUDE_AUTO_THEME")
+        .filter(|v| !v.is_empty())
+        .map(|v| v.to_string_lossy().into_owned())
+        .or_else(|| theme_file().and_then(|f| std::fs::read_to_string(f).ok()))
+        .unwrap_or_default();
+    let wanted = wanted.trim();
+    THEMES
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(wanted))
+        .map_or(THEMES[0].0, |(n, _)| n)
+}
+
+fn theme_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join(".claude").join("claude-auto-theme"))
+}
+
+/// (local) The theme after `current` in `THEMES`, wrapping; an unknown name counts as the default.
+pub fn following_theme(current: &str) -> &'static str {
+    let at = THEMES.iter().position(|(n, _)| n.eq_ignore_ascii_case(current.trim())).unwrap_or(0);
+    THEMES[(at + 1) % THEMES.len()].0
+}
+
+/// (local) Paints with `name` from the next frame. `persist`: also saved to
+/// `~\.claude\claude-auto-theme`, and `~\.wezterm.lua` touched so `WezTerm` reloads and repaints in
+/// the same theme.
+pub fn apply_theme(name: &str, persist: bool) {
+    if let Ok(mut t) = TRUECOLOR.write() {
+        *t = truecolor_table(&palette_named(name));
     }
-    let file = std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join(".claude").join("claude-auto-theme"));
-    palette_named(&file.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default())
+    if !persist {
+        return;
+    }
+    if let Some(f) = theme_file() {
+        std::fs::write(&f, format!("{}\n", name.trim())).unwrap_or_default();
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let cfg = std::path::PathBuf::from(home).join(".wezterm.lua");
+        if let Ok(file) = std::fs::File::options().append(true).open(&cfg) {
+            file.set_modified(std::time::SystemTime::now()).unwrap_or_default();
+        }
+    }
 }
 
 /// The 256-colour codes the cockpit uses and their exact truecolor forms under `p`.
@@ -347,7 +381,9 @@ fn truecolor_table(p: &Palette) -> [(&'static str, String); 8] {
     ]
 }
 
-static TRUECOLOR: LazyLock<[(&'static str, String); 8]> = LazyLock::new(|| truecolor_table(&chosen_palette()));
+/// The table this run paints with; `apply_theme` swaps it.
+static TRUECOLOR: LazyLock<std::sync::RwLock<[(&'static str, String); 8]>> =
+    LazyLock::new(|| std::sync::RwLock::new(truecolor_table(&palette_named(active_theme_name()))));
 
 fn swap_codes(line: &str, table: &[(&'static str, String)]) -> String {
     if !line.contains("\x1b[") {
@@ -358,7 +394,10 @@ fn swap_codes(line: &str, table: &[(&'static str, String)]) -> String {
 
 /// A painted line with the cockpit's 256-colour codes swapped for their exact 24-bit colours.
 pub fn to_truecolor(line: &str) -> String {
-    swap_codes(line, &*TRUECOLOR)
+    match TRUECOLOR.read() {
+        Ok(t) => swap_codes(line, &*t),
+        Err(_) => line.to_owned(),
+    }
 }
 
 /// The terminal says it draws 24-bit colour: `COLORTERM` truecolor or 24bit, or Windows Terminal.
@@ -555,6 +594,15 @@ mod tests {
     }
 
     #[test]
+    fn following_theme_walks_the_list_and_wraps() {
+        assert_eq!(following_theme("warm"), "nord");
+        assert_eq!(following_theme(" NORD "), "coffee");
+        assert_eq!(following_theme("coffee"), "kanagawa");
+        assert_eq!(following_theme("kanagawa"), "warm", "the last wraps to the default");
+        assert_eq!(following_theme("solarized"), "nord", "an unknown name counts as the default");
+    }
+
+    #[test]
     fn every_theme_swaps_all_eight_codes_and_leaves_plain_text_alone() {
         for (name, p) in THEMES {
             let t = truecolor_table(&p);
@@ -574,7 +622,7 @@ mod tests {
         );
         assert_eq!(
             swap_codes(&l, &truecolor_table(&palette_named("nord"))),
-            format!("\x1b[48;2;52;59;72ma{RESET}\x1b[38;2;208;135;112mb\x1b[38;5;209mc")
+            format!("\x1b[48;2;35;39;46ma{RESET}\x1b[38;2;215;119;87mb\x1b[38;5;209mc")
         );
         assert!(truecolor_supported(Some("truecolor"), None));
         assert!(truecolor_supported(None, Some("{guid}")));

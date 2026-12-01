@@ -15,6 +15,8 @@ use crate::types::{DefaultLabels, Limits, VersionInfo};
 #[derive(Debug, Clone, Copy)]
 pub struct LaunchFrameInput<'a> {
     pub state: &'a LaunchState,
+    /// (local) The colour theme the footer's `t` hint names; empty = no hint.
+    pub theme: &'static str,
     pub width: usize,
     pub height: usize,
     pub limits: &'a Limits,
@@ -195,6 +197,7 @@ pub fn launch_frame(roster: &Roster, inp: &LaunchFrameInput<'_>) -> Frame {
             warnings: inp.warnings,
             restored: !restored.is_empty(),
             home: home.is_some(),
+            theme: inp.theme,
         },
     );
     let painter = |l: &str, enabled: bool| add_launch_color(l, enabled, &g, roster);
@@ -369,12 +372,16 @@ pub fn launch_footer(g: &Glyphs, width: usize, color: bool, extra: &LaunchHints)
         hints.push(Hint::key("tab", "projects", "Tab"));
     }
     hints.push(Hint::ch("u", if short { "maint" } else { "maintenance" }, 'u').badged(badge));
+    // (local) `t` cycles the colour theme; the hint names the current one.
+    if !extra.theme.is_empty() {
+        hints.push(Hint::ch("t", extra.theme, 't'));
+    }
     if extra.restored {
         hints.push(Hint::plain(if short { "^r" } else { "ctrl+r" }, "reset").kept());
     }
     hints.push(Hint::key("esc", "quit", "Escape"));
     // One line: what does not fit goes, ctrl+r first, then w/s (the arrows need no hint).
-    for drop in ["^r", "w/s"] {
+    for drop in ["^r", "t", "w/s"] {
         let footer = new_hint_footer(&hints, g, width, !color);
         if footer.lines.iter().map(|l| l.spans.len()).sum::<usize>() == hints.len() {
             return footer;
@@ -393,6 +400,8 @@ pub struct LaunchHints {
     pub restored: bool,
     /// The projects panel is on the page: `tab projects` is offered.
     pub home: bool,
+    /// (local) The colour theme's name: `t <name>` is offered; empty = no hint.
+    pub theme: &'static str,
 }
 
 #[expect(

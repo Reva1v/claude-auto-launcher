@@ -60,6 +60,7 @@ struct Case<'a> {
 
 fn render(r: &Roster, c: &Case<'_>) -> String {
     let inp = LaunchFrameInput {
+        theme: "",
         state: c.state,
         width: c.width,
         height: c.height,
@@ -190,6 +191,7 @@ fn narrow_tier_draws_compact_rows_inside_the_frame() {
     let labels = DefaultLabels::new();
     let v = VersionInfo::default();
     let inp = LaunchFrameInput {
+        theme: "",
         state: &s,
         width: 50,
         height: MIN_HEIGHT,
@@ -225,6 +227,7 @@ fn frame_at(r: &Roster, s: &LaunchState, limits: &Limits, width: usize) -> Frame
     let labels = DefaultLabels::new();
     let v = VersionInfo::default();
     let inp = LaunchFrameInput {
+        theme: "",
         state: s,
         width,
         height: 30,
@@ -363,6 +366,7 @@ fn ctrl_r_reset_and_the_warning_badge_show_only_when_they_apply() {
     let none = text(LaunchHints::default());
     assert!(!none.contains("ctrl+r") && !none.contains('\u{26a0}'), "{none}");
     let both = text(LaunchHints {
+        theme: "",
         warnings: 2,
         restored: true,
         home: false,
@@ -376,6 +380,7 @@ fn ctrl_r_reset_and_the_warning_badge_show_only_when_they_apply() {
         159,
         true,
         &LaunchHints {
+            theme: "",
             warnings: 2,
             restored: false,
             home: false,
@@ -404,6 +409,7 @@ fn row_map_points_at_the_drawn_lines() {
     let labels = DefaultLabels::new();
     let v = VersionInfo::default();
     let inp = LaunchFrameInput {
+        theme: "",
         state: &s,
         width: 100,
         height: 30,
@@ -454,6 +460,7 @@ fn footer_names_no_row_editing_keys() {
 fn under_110_columns_the_footer_shortens_and_stays_one_line_ctrl_r_going_first() {
     let g = theme::glyphs(false);
     let all = LaunchHints {
+        theme: "",
         warnings: 2,
         restored: true,
         home: false,
@@ -513,6 +520,7 @@ fn too_small_terminal_gets_the_size_frame() {
     let s = snapped(&r);
     let (l, v, d) = (Limits::new(), VersionInfo::default(), DefaultLabels::new());
     let inp = LaunchFrameInput {
+        theme: "",
         state: &s,
         width: 40,
         height: 10,

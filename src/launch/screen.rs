@@ -77,6 +77,10 @@ pub struct LaunchScreen<'a> {
     /// What the last frame showed of the workspace's panels.
     seen: home::Seen,
     running_source: Option<&'a RunningSource<'a>>,
+    /// (local) The colour theme `t` cycles, named in the footer; empty = no `t` (tests, unless set).
+    theme: &'static str,
+    /// (local) Called with the new theme on `t`: paints it and, outside a preview, saves it.
+    on_theme: Option<&'a dyn Fn(&str)>,
 }
 
 /// The running panel's reads off the UI thread: a fresh list when one landed.
@@ -137,6 +141,8 @@ impl<'a> LaunchScreen<'a> {
             update: None,
             launcher: None,
             warnings: 0,
+            theme: "",
+            on_theme: None,
             home: None,
             home_source: None,
             focus: HomeFocus::Launch,
@@ -168,6 +174,14 @@ impl<'a> LaunchScreen<'a> {
     #[must_use]
     pub(crate) fn with_warnings(mut self, n: usize) -> Self {
         self.warnings = n;
+        self
+    }
+
+    /// (local) `t` cycles the colour theme from `current`; `on_theme` gets each new name.
+    #[must_use]
+    pub(crate) fn with_theme(mut self, current: &'static str, on_theme: &'a dyn Fn(&str)) -> Self {
+        self.theme = current;
+        self.on_theme = Some(on_theme);
         self
     }
 
@@ -427,6 +441,13 @@ impl Screen for LaunchScreen<'_> {
         if let Some(done) = self.home_key(key, term) {
             return done;
         }
+        if let Some(on_theme) = self.on_theme
+            && crate::input::is_hotkey(key, 't')
+        {
+            self.theme = crate::theme::following_theme(self.theme);
+            on_theme(self.theme);
+            return true;
+        }
         if (self.on_key)(key, term) {
             self.reload_rows();
             return true;
@@ -468,6 +489,7 @@ impl LaunchScreen<'_> {
             restored: None,
             notice: notice.as_deref(),
             warnings: self.warnings,
+            theme: self.theme,
             home,
             running: &self.view.running,
             mcp: &self.view.mcp,

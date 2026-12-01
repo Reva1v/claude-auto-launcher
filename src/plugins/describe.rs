@@ -22,7 +22,7 @@ const MAX_TEXT: usize = 64;
 const MAX_ACTIONS: usize = 8;
 
 /// The screens a plugin action may sit on, with the keys that screen keeps for itself.
-pub const SCREENS: [(&str, &[char]); 1] = [("launch", &['u', 'w', 'a', 's', 'd'])];
+pub const SCREENS: [(&str, &[char]); 1] = [("launch", &['u', 't', 'w', 'a', 's', 'd'])];
 
 /// One row on the launch screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
