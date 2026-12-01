@@ -345,23 +345,15 @@ pub fn following_theme(current: &str) -> &'static str {
 }
 
 /// (local) Paints with `name` from the next frame. `persist`: also saved to
-/// `~\.claude\claude-auto-theme`, and `~\.wezterm.lua` touched so `WezTerm` reloads and repaints in
-/// the same theme.
+/// `~\.claude\claude-auto-theme`; `WezTerm` notices the file within about a second and repaints
+/// its windows without a config reload (claude-toolbox `claude-auto/wezterm-theme.lua`). Never
+/// touch `~\.wezterm.lua` here: a reload of every window froze `WezTerm` for seconds.
 pub fn apply_theme(name: &str, persist: bool) {
     if let Ok(mut t) = TRUECOLOR.write() {
         *t = truecolor_table(&palette_named(name));
     }
-    if !persist {
-        return;
-    }
-    if let Some(f) = theme_file() {
+    if persist && let Some(f) = theme_file() {
         std::fs::write(&f, format!("{}\n", name.trim())).unwrap_or_default();
-    }
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        let cfg = std::path::PathBuf::from(home).join(".wezterm.lua");
-        if let Ok(file) = std::fs::File::options().append(true).open(&cfg) {
-            file.set_modified(std::time::SystemTime::now()).unwrap_or_default();
-        }
     }
 }
 
