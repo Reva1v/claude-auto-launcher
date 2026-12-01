@@ -96,12 +96,10 @@ pub(super) fn running_lines(running: &[RunningSession], inner: usize, rows: usiz
         let name = layout::limit_line(&r.name, inner.saturating_sub(8 + display_width(&r.age)), g.on == '*');
         let left = format!("  {} {name}", theme::tone(theme::TONE_LIVE, &g.on.to_string()));
         out.push(cockpit::spread(&left, &cockpit::dim(&r.age), inner.saturating_sub(2)));
+        // (local) dim, not the border colour: #3a3a3a on the #141414 tint is unreadable.
         out.push(format!(
             "    {}",
-            theme::tone(
-                theme::TONE_FAINT,
-                &layout::limit_line(&r.project, inner.saturating_sub(6), g.on == '*')
-            )
+            cockpit::dim(&layout::limit_line(&r.project, inner.saturating_sub(6), g.on == '*'))
         ));
     }
     out
