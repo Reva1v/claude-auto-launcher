@@ -243,6 +243,12 @@ fn action_names() -> Vec<&'static str> {
     LAUNCH_MODES.iter().map(|m| m.name).collect()
 }
 
+/// (local) The `action` row the tg bridge reads: the `actions` list as a row, value = label.
+fn action_row_json() -> Value {
+    let values: Vec<Value> = action_names().iter().map(|n| json!({ "value": n, "label": n })).collect();
+    json!({ "name": "action", "label": "action", "values": values })
+}
+
 fn resume_name() -> &'static str {
     LAUNCH_MODES.iter().find(|m| m.picks_session).map_or("resume", |m| m.name)
 }
@@ -338,7 +344,11 @@ pub fn options_json(
             })
         })
         .collect();
-    let rows: Vec<Value> = client_rows(roster).map(|r| row_json(roster, r)).collect();
+    // (local) The tg bridge (claude-tg-bridge, build of 2026-11-16) still requires an `action` row
+    // in `rows`, the 0.5 shape; upstream 1.0 moved it to `actions`. Both are sent.
+    let rows: Vec<Value> = std::iter::once(action_row_json())
+        .chain(client_rows(roster).map(|r| row_json(roster, r)))
+        .collect();
     json!({
         "launcher": "claude-auto",
         "version": version,

@@ -280,22 +280,33 @@ impl Options {
 fn the_rows_follow_the_screen_without_account_and_remote_and_the_actions_come_apart() {
     let v = Options::new().json();
     let names: Vec<&str> = v["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["model", "effort", "advisor", "permission", "mode"]);
+    // (local) `action` leads the rows for the tg bridge; `actions` stays for upstream clients.
+    assert_eq!(names, ["action", "model", "effort", "advisor", "permission", "mode"]);
     assert_eq!(v["actions"], json!(["new", "continue", "resume", "worktree"]));
     let mut on_demand = roster();
     on_demand.add_action_row();
     let v = options_json(&on_demand, &accounts(), &Limits::new(), &BTreeMap::new(), &Prefs::default(), None);
+    let action: Vec<&str> = v["rows"][0]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["value"].as_str().unwrap())
+        .collect();
     assert_eq!(
-        v["rows"][0]["name"], "model",
-        "the action row is the actions list, `project` left out"
+        action,
+        ["new", "continue", "resume", "worktree"],
+        "the action row is the actions list, `project` left out even when the screen has it"
     );
+    assert_eq!(v["rows"][1]["name"], "model");
+    let rows = v["rows"].as_array().unwrap();
+    assert_eq!(rows.iter().filter(|r| r["name"] == "action").count(), 1, "one action row, not two");
     assert_eq!(v["actions"], json!(["new", "continue", "resume", "worktree"]));
 }
 
 #[test]
 fn every_value_on_a_row_carries_the_label_the_screen_draws() {
     let v = Options::new().json();
-    let model = &v["rows"][0];
+    let model = &v["rows"][1]; // (local) [0] is the action row
     assert_eq!(model["label"], "model");
     assert_eq!(
         model["values"][0],
@@ -303,7 +314,7 @@ fn every_value_on_a_row_carries_the_label_the_screen_draws() {
         "no default model value"
     );
     assert_eq!(model["values"][2], json!({"value": "opus1m", "label": "Opus 5.5[1M]"}));
-    let permission = &v["rows"][3];
+    let permission = &v["rows"][4];
     assert_eq!(permission["values"][3], json!({"value": "acceptEdits", "label": "acceptEdits"}));
 }
 
