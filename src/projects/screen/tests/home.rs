@@ -315,3 +315,35 @@ fn the_workspace_passes_the_click_and_hint_walks() {
         }
     }
 }
+
+/// (local) With the project list focused, the theme's `t` switches the theme and launches
+/// nothing (upstream's `t` = worktree hotkey there launched claude with `-w` at once); with the
+/// list's filter open, `t` is a typed letter and the theme stays.
+#[test]
+fn with_the_list_focused_t_switches_the_theme_and_never_launches_a_worktree() {
+    let f = fx();
+    let c = clock;
+    let mut roster = crate::launch::tests::four();
+    let v = view(false);
+    let p = crate::prefs::Prefs::default();
+    let seen = std::cell::RefCell::new(Vec::<String>::new());
+    let on_theme = |n: &str| seen.borrow_mut().push(n.to_owned());
+    let mut hook = |_: &KeyPress, _: &mut dyn Term| false;
+    let source = || Some(list(&f, v.style, &c));
+    let st = roster.new_state();
+    let mut s = LaunchScreen::new(&mut roster, st, &v, &p, 0, &mut hook)
+        .with_home(&source)
+        .with_theme("kanagawa", &on_theme);
+    let keys = crate::ui::parse_preview_keys("Tab,t,T,/,t,Escape,Escape,Escape").unwrap();
+    let mut t = crate::ui::PreviewTerm::new((160, 40), keys, true);
+    let out = run(&mut s, &mut t).unwrap();
+    let frames = t.frames.unwrap();
+    drop(s);
+    assert_eq!(
+        *seen.borrow(),
+        ["sakura", "warm"],
+        "t and T on the list switch the theme, the filter's t does not"
+    );
+    assert!(out.as_ref().is_none_or(|st| st.mode != "worktree"), "no worktree launch: {out:?}");
+    assert!(frames.iter().any(|fr| has(fr, "filter: t")), "the filter got the letter t");
+}

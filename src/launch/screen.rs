@@ -438,15 +438,20 @@ impl Screen for LaunchScreen<'_> {
     /// `rows` maintenance `l` saved shows), then ctrl+r (matched on the virtual key, so any
     /// layout works).
     fn on_key(&mut self, key: &KeyPress, term: &mut dyn Term) -> bool {
-        if let Some(done) = self.home_key(key, term) {
-            return done;
-        }
+        // (local) The theme's `t` comes before the workspace: the project list has upstream's
+        // `t` = worktree hotkey, and with the list focused `t` launched claude with `-w` at once
+        // (2026-12-14). Only the list's open filter keeps `t` as a typed letter.
+        let filtering = self.home_focus() == Some(HomeFocus::Projects) && self.home.as_mut().is_some_and(|h| h.cursor().typing);
         if let Some(on_theme) = self.on_theme
+            && !filtering
             && crate::input::is_hotkey(key, 't')
         {
             self.theme = crate::theme::following_theme(self.theme);
             on_theme(self.theme);
             return true;
+        }
+        if let Some(done) = self.home_key(key, term) {
+            return done;
         }
         if (self.on_key)(key, term) {
             self.reload_rows();
