@@ -255,7 +255,7 @@ pub struct Palette {
 }
 
 /// (local) The themes `claude-theme <name>` switches between, the default first.
-pub const THEMES: [(&str, Palette); 4] = [
+pub const THEMES: [(&str, Palette); 5] = [
     (
         "warm",
         Palette {
@@ -307,6 +307,20 @@ pub const THEMES: [(&str, Palette); 4] = [
             border: (61, 58, 55),
             dim: (138, 137, 128),
             strong: (220, 215, 186),
+        },
+    ),
+    (
+        // Shirabe's «Сакура»: near-black violet surfaces, sakura-pink accent, crimson selection.
+        "sakura",
+        Palette {
+            bg: (11, 10, 14),
+            focus: (16, 14, 20),
+            chip: (26, 23, 32),
+            select: (59, 24, 38),
+            accent: (242, 166, 184),
+            border: (46, 40, 53),
+            dim: (165, 154, 171),
+            strong: (232, 224, 234),
         },
     ),
 ];
@@ -578,6 +592,8 @@ mod tests {
         assert_eq!(palette_named(" Nord\r\n"), THEMES[1].1);
         assert_eq!(palette_named("KANAGAWA"), THEMES[3].1);
         assert_eq!(palette_named("coffee"), THEMES[2].1);
+        assert_eq!(palette_named(" Sakura\n"), THEMES[4].1);
+        assert_eq!(THEMES[4].1.bg, (11, 10, 14), "sakura's background is the terminal's #0b0a0e");
         assert_eq!(palette_named("solarized"), THEMES[0].1);
         assert_eq!(palette_named(""), THEMES[0].1);
         assert_eq!(THEMES[0].0, "warm", "the default comes first");
@@ -590,7 +606,8 @@ mod tests {
         assert_eq!(following_theme("warm"), "nord");
         assert_eq!(following_theme(" NORD "), "coffee");
         assert_eq!(following_theme("coffee"), "kanagawa");
-        assert_eq!(following_theme("kanagawa"), "warm", "the last wraps to the default");
+        assert_eq!(following_theme("kanagawa"), "sakura");
+        assert_eq!(following_theme("SAKURA"), "warm", "the last wraps to the default");
         assert_eq!(following_theme("solarized"), "nord", "an unknown name counts as the default");
     }
 

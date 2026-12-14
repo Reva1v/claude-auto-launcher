@@ -188,13 +188,13 @@ fn t_cycles_the_theme_names_it_in_the_footer_and_tells_the_callback() {
         false
     };
     let st = r.new_state();
-    let mut s = LaunchScreen::new(&mut r, st, &v, &p, 0, &mut hook).with_theme("kanagawa", &on_theme);
+    let mut s = LaunchScreen::new(&mut r, st, &v, &p, 0, &mut hook).with_theme("sakura", &on_theme);
     let footer = |s: &mut LaunchScreen<'_>| s.draw((130, 40)).lines.join("\n");
     let f0 = footer(&mut s);
-    assert!(f0.contains("kanagawa"), "the footer names the current theme: {f0}");
+    assert!(f0.contains("sakura"), "the footer names the current theme: {f0}");
     let mut t = PreviewTerm::new((130, 40), crate::ui::parse_preview_keys("t,t,Enter").unwrap(), true);
     let end = run(&mut s, &mut t).unwrap();
-    assert!(footer(&mut s).contains("nord"), "kanagawa wraps to warm, then nord");
+    assert!(footer(&mut s).contains("nord"), "sakura (the last) wraps to warm, then nord");
     drop(s);
     assert_eq!(*seen.borrow(), ["warm", "nord"]);
     assert_eq!(hooked, 0, "the screen takes `t` before the caller's hook");
