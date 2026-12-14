@@ -341,7 +341,14 @@ fn launcher_then_takes_the_program_after_it_and_only_as_the_first_argument() {
         Some(Ok(v(&["pwsh.exe", "-NoLogo"])))
     );
     assert!(matches!(super::then_program(&v(&["--launcher-then"])), Some(Err(_))), "no program");
-    assert!(matches!(super::then_program(&v(&["--launcher-then", ""])), Some(Err(_))), "an empty program");
-    assert_eq!(super::then_program(&v(&["--resume", "--launcher-then", "pwsh"])), None, "not first: claude's");
+    assert!(
+        matches!(super::then_program(&v(&["--launcher-then", ""])), Some(Err(_))),
+        "an empty program"
+    );
+    assert_eq!(
+        super::then_program(&v(&["--resume", "--launcher-then", "pwsh"])),
+        None,
+        "not first: claude's"
+    );
     assert_eq!(super::then_program(&[]), None);
 }

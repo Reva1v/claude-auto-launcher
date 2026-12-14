@@ -14,8 +14,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, FlushConsoleInputBuffer, GetConsoleMode, GetConsoleOutputCP, GetConsoleScreenBufferInfo,
-    GetNumberOfConsoleInputEvents, INPUT_RECORD, PeekConsoleInputW, ReadConsoleInputW, SetConsoleCP, SetConsoleCtrlHandler,
-    SetConsoleMode, SetConsoleOutputCP,
+    GetNumberOfConsoleInputEvents, INPUT_RECORD, PeekConsoleInputW, ReadConsoleInputW, SetConsoleCP, SetConsoleCtrlHandler, SetConsoleMode,
+    SetConsoleOutputCP,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
